@@ -157,7 +157,8 @@ def render_connection(home: Path, profile: dict | None = None) -> None:
                     candidate = bundled.start(service_root, port=int(port))
                     candidate.update({"backend": "s3", "managed": True, "managed_root": str(service_root)})
                 if candidate["backend"] == "filesystem":
-                    private_directory(candidate["root"])
+                    # Preserve an institution's existing ACL/mode on its store.
+                    Path(candidate["root"]).mkdir(parents=True, exist_ok=True, mode=0o700)
                 CollectionStore(candidate).list_collections()
                 save_profile(home, candidate)
                 audit(home, "store-connected", backend=candidate["backend"])
