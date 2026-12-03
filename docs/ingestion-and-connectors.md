@@ -177,8 +177,8 @@ For the earlier three-patient acceptance cohort,
 `prepare_public_sample("/private/prepared", sample="three-cases")` locates
 existing files under `/workspace/dsimaging/design/astra` (override `base` for
 another local source mirror). It prepares LUNG1-001/-002 CT plus RTSTRUCT and
-LCTSC-Test-S1-101 CT. This local operation took about **3.9 seconds** and produced
-about **200 MB**; temporary ZIP extraction is removed. No additional cohort
+LCTSC-Test-S1-101 CT. The final hash-pinned local check took **8.1 seconds**, produced
+**200,727,992 bytes**, and retained five assets for three patients; temporary ZIP extraction is removed. No additional cohort
 images were downloaded. Each asset records archive hashes and explicit source
 terms: NSCLC-Radiomics DOI `10.7937/K9/TCIA.2015.PF0M9REI`, **CC BY-NC 3.0**;
 LCTSC DOI `10.7937/K9/TCIA.2017.3r3fvz08`, **CC BY 3.0**.
