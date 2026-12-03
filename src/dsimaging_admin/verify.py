@@ -12,7 +12,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import yaml
 
-from .hashing import is_image_file
+from .hashing import dicom_series_hash, is_image_file
 from .manifest import (
     metadata_contract_from_manifest,
     validate_dataset_id,
@@ -316,6 +316,22 @@ def _validate_image_tables(index: pa.Table, sample_manifests: pa.Table,
                     any(not path.startswith(f"{relative}/") for path in paths) or
                     any(item.get("role") != "slice" for item in files)):
                 raise ValueError("DICOM sample manifest is inconsistent")
+            # Legacy catalogs omit per-file identity entirely. Partial new
+            # records must never fall back to that legacy verification path.
+            if any(set(item) & {"content_hash", "size", "version_id"} for item in files):
+                for item in files:
+                    if not _is_sha256(item.get("content_hash", "")):
+                        raise ValueError("DICOM slice hash is invalid")
+                    _nonnegative_integer(item.get("size"), "DICOM slice size")
+                    if "version_id" in item and (
+                            not isinstance(item["version_id"], str)
+                            or item["version_id"] in ("", "null")
+                            or len(item["version_id"]) > 1024
+                            or any(c in item["version_id"] for c in "\r\n")):
+                        raise ValueError("DICOM slice version is invalid")
+                if (sum(item["size"] for item in files) != size
+                        or dicom_series_hash(files) != content_hash):
+                    raise ValueError("DICOM slice identities do not match the series index")
 
 
 def _validate_mask_table(index: pa.Table, mask_root: str) -> None:
@@ -430,10 +446,19 @@ def _verify_row(s3, configured_bucket: str, row: dict,
 
     source_kind = row.get("source_kind")
     if source_kind == "dicom_series" or key.endswith("/"):
+        try:
+            expected_files = json.loads(
+                (manifest_rows.get(sample_id) or {}).get("files_json") or "[]")
+            if not isinstance(expected_files, list) or not all(
+                    isinstance(item, dict) for item in expected_files):
+                raise ValueError("invalid DICOM file roster")
+        except (TypeError, ValueError):
+            return VerifyIssue(sample_id, uri, "mismatch", "invalid DICOM file roster"), set(), False
         return _verify_dicom_series(
             s3, bucket, key, sample_id, uri, expected_hash,
             expected_size, quick,
             expected_n_files=(manifest_rows.get(sample_id) or {}).get("n_files"),
+            expected_files=expected_files,
         )
 
     meta = head_object(s3, bucket, key)
@@ -466,10 +491,13 @@ def _verify_dicom_series(s3, bucket: str, prefix_key: str, sample_id: str,
                          uri: str, expected_hash: str, expected_size: int,
                          quick: bool,
                          expected_n_files=None,
+                         expected_files=None,
                          ) -> tuple[VerifyIssue | None, set[str], bool]:
     prefix = prefix_key if prefix_key.endswith("/") else f"{prefix_key}/"
+    canonical = bool(expected_files) and any(
+        set(item) & {"content_hash", "size", "version_id"} for item in expected_files)
     objects = [
-        obj for obj in list_objects(s3, bucket, prefix)
+        obj for obj in list_objects(s3, bucket, prefix, include_version_ids=canonical)
         if obj["key"].lower().endswith(".dcm")
     ]
     if not objects:
@@ -486,10 +514,27 @@ def _verify_dicom_series(s3, bucket: str, prefix_key: str, sample_id: str,
             sample_id, uri, "mismatch",
             f"series file count {len(objects)} != recorded {expected_n_files}",
         ), keys, False
-    h = hashlib.sha256()
-    for obj in sorted(objects, key=lambda item: item["key"]):
-        h.update(_sha256_s3_object(s3, bucket, obj["key"]).encode())
-    actual_hash = h.hexdigest()
+    if canonical:
+        image_root = prefix.split("/source/images/", 1)[0] + "/source/images/"
+        if any(not isinstance(item.get("path"), str) for item in expected_files):
+            return VerifyIssue(sample_id, uri, "mismatch", "invalid DICOM file roster"), keys, False
+        expected = {image_root + item["path"]: item for item in expected_files}
+        if set(expected) != keys:
+            return VerifyIssue(sample_id, uri, "mismatch", "DICOM file roster changed"), keys, False
+        actual_files = []
+        for obj in objects:
+            item = expected[obj["key"]]
+            if (obj["size"] != item.get("size") or
+                    item.get("version_id") and item["version_id"] != obj.get("version_id")):
+                return VerifyIssue(sample_id, uri, "mismatch", "DICOM slice size/version changed"), keys, False
+            content_hash = _sha256_s3_object(s3, bucket, obj["key"], item.get("version_id"))
+            actual_files.append({"path": item["path"], "size": obj["size"], "content_hash": content_hash})
+        actual_hash = dicom_series_hash(actual_files)
+    else:
+        h = hashlib.sha256()
+        for obj in sorted(objects, key=lambda item: item["key"]):
+            h.update(_sha256_s3_object(s3, bucket, obj["key"]).encode())
+        actual_hash = h.hexdigest()
     if actual_hash != expected_hash:
         return VerifyIssue(
             sample_id, uri, "mismatch",
@@ -498,9 +543,10 @@ def _verify_dicom_series(s3, bucket: str, prefix_key: str, sample_id: str,
     return None, keys, False
 
 
-def _sha256_s3_object(s3, bucket: str, key: str) -> str:
+def _sha256_s3_object(s3, bucket: str, key: str, version_id: str | None = None) -> str:
     h = hashlib.sha256()
-    response = s3.get_object(Bucket=bucket, Key=key)
+    kwargs = {"VersionId": version_id} if version_id else {}
+    response = s3.get_object(Bucket=bucket, Key=key, **kwargs)
     body = response["Body"]
     try:
         for chunk in iter(lambda: body.read(65536), b""):

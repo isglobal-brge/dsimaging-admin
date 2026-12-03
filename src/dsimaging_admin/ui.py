@@ -965,7 +965,7 @@ def run_doctor_checks(config: dict) -> list[dict]:
             "reason": reason,
         })
 
-    add("endpoint reachable", lambda: _ok(s3.list_buckets(), config["endpoint"]))
+    add("endpoint reachable", lambda: _ok(s3.head_bucket(Bucket=bucket), config["endpoint"]))
     add("bucket exists", lambda: _ok(s3.head_bucket(Bucket=bucket), bucket))
     add("versioning enabled", lambda: _versioning_check(s3, bucket))
     add("encryption enabled", lambda: _encryption_check(s3, bucket))
@@ -1522,7 +1522,7 @@ def _ok(_, reason: str) -> tuple[str, str]:
 
 def _versioning_check(s3, bucket: str) -> tuple[str, str]:
     status = s3.get_bucket_versioning(Bucket=bucket).get("Status", "Disabled")
-    return ("ok" if status == "Enabled" else "warn", status)
+    return ("ok" if status == "Enabled" else "fail", status)
 
 
 def _encryption_check(s3, bucket: str) -> tuple[str, str]:

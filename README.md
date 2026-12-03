@@ -90,6 +90,11 @@ dsimaging-admin profile add lab-s3 --backend s3-compatible \
 dsimaging-admin --profile lab-s3 doctor
 ```
 
+Run `store probe --write-checks` to exercise versioned publication primitives
+before using an alternative backend. See [external stores and DICOM catalog
+migration](docs/external-stores.md) for the probe's limits, event configuration,
+resource handoff and migration to the dsImaging 0.7 DICOM identity contract.
+
 Keep remote credentials in environment variables or the provider credential
 chain. Endpoint and controller URLs containing userinfo, query strings, or
 fragments are rejected so credentials cannot be hidden in a persisted URL.

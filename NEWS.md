@@ -1,5 +1,21 @@
 # NEWS
 
+## Unreleased — store evaluation
+
+- DICOM manifests now record each slice's SHA-256, byte size and immutable S3
+  version. The series digest follows dsImaging 0.7's canonical path/size/hash
+  contract, fixing admission of otherwise valid published DICOM collections.
+  Upgrade both admin and the controller's admin dependency, then rescan and
+  re-admit existing DICOM collections. Legacy catalogs remain verifiable.
+- `store probe --write-checks` checks essential versioned S3 publication
+  semantics in a random scratch prefix and removes its exact object versions.
+  It does not configure the bucket or certify events, security or durability.
+- CLI/UI doctor checks use the configured bucket instead of requiring an
+  account-wide bucket listing. Disabled versioning is now a failed prerequisite;
+  CLI JSON diagnostics survive initialization-marker access errors.
+- See [external stores and migration](docs/external-stores.md). Published image
+  pins are unchanged; these source changes require a coordinated release.
+
 ## 0.3.16
 
 - New local stores pin the multi-architecture `dsimaging-store` 0.3.14

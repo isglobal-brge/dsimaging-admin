@@ -741,7 +741,34 @@ def init_config(profile, endpoint, bucket, access_key, secret_key, region,
 
 @main.group("store")
 def store_group():
-    """Create and operate local dsimaging-store Compose projects."""
+    """Operate local Compose projects and check external S3 stores."""
+
+
+@store_group.command("probe")
+@click.option("--write-checks", is_flag=True,
+              help="Create and remove small objects in a random probe prefix")
+@click.option("--output", type=click.Choice(["text", "json"]), default="text")
+@click.pass_context
+def store_probe(ctx, write_checks, output):
+    """Test S3 publication semantics without changing bucket configuration.
+
+    Requires versioning and access to _controller/probes/. This is an explicit
+    write test; use doctor for read-only health checks. Dataset objects are not
+    touched. A passing result does not certify notifications or durability.
+    """
+    if not write_checks:
+        raise click.ClickException(
+            "probe writes temporary objects; pass --write-checks to run it")
+    from .probe import probe_store
+    result = probe_store(_get_s3(ctx), ctx.obj["bucket"])
+    if output == "json":
+        _echo_json(result)
+    else:
+        for item in result["checks"]:
+            click.echo(f"{item['status']} {item['name']}: {item.get('detail', '')}")
+        click.echo(f"Scratch prefix: {result['scratch_prefix']}")
+    if not result["ok"]:
+        sys.exit(1)
 
 
 @main.group("dataset")
@@ -2719,7 +2746,7 @@ def _doctor_result(ctx, controller_url: str | None, skip_controller: bool) -> di
         checks.append({"name": name, "status": status, "detail": detail})
 
     try:
-        s3.list_buckets()
+        s3.head_bucket(Bucket=bucket)
         add("S3 connectivity", "OK", ctx.obj["endpoint"])
     except Exception as e:
         add("S3 connectivity", "FAIL", str(e))
@@ -2734,13 +2761,16 @@ def _doctor_result(ctx, controller_url: str | None, skip_controller: bool) -> di
     try:
         resp = s3.get_bucket_versioning(Bucket=bucket)
         status = resp.get("Status", "Disabled")
-        add("Versioning", "OK" if status == "Enabled" else "WARN", status)
+        add("Versioning", "OK" if status == "Enabled" else "FAIL", status)
     except Exception as e:
         add("Versioning", "FAIL", str(e))
 
-    keep = head_object(s3, bucket, "datasets/.keep")
-    add("Init marker", "OK" if keep else "WARN",
-        "datasets/.keep present" if keep else "datasets/.keep missing")
+    try:
+        keep = head_object(s3, bucket, "datasets/.keep")
+        add("Init marker", "OK" if keep else "WARN",
+            "datasets/.keep present" if keep else "datasets/.keep missing")
+    except Exception as e:
+        add("Init marker", "FAIL", str(e))
 
     datasets_s3 = []
     try:

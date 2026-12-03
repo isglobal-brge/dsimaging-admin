@@ -426,8 +426,10 @@ class ManifestTests(unittest.TestCase):
             versions[(image_key, "version-1")]).hexdigest()
         expected_series = hashlib.sha256()
         for key in slice_keys:
-            expected_series.update(hashlib.sha256(
-                versions[(key, "version-1")]).hexdigest().encode())
+            payload = versions[(key, "version-1")]
+            path = key.split("/source/images/", 1)[1]
+            expected_series.update(
+                f"{path}\t{len(payload)}\t{hashlib.sha256(payload).hexdigest()}\n".encode())
         self.assertEqual(samples[0]["content_hash"], expected_image)
         self.assertEqual(samples[1]["content_hash"], expected_series.hexdigest())
         self.assertEqual(

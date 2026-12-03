@@ -14,7 +14,7 @@ import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 import yaml
 
-from .hashing import sha256_file, is_image_file, sample_id_from_filename
+from .hashing import dicom_series_hash, sha256_file, is_image_file, sample_id_from_filename
 
 DATASET_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 ID_COL = "sample_id"
@@ -78,23 +78,25 @@ def scan_images(source_dir: str) -> list[dict]:
             )
             if dcm_files:
                 _validate_relative_asset_path(entry)
-                h = hashlib.sha256()
                 total_size = 0
+                files = []
                 for dcm in dcm_files:
                     dcm_path = os.path.join(filepath, dcm)
                     if os.path.islink(dcm_path):
                         raise ValueError(
                             "symbolic links are not allowed in DICOM series")
                     _validate_relative_asset_path(f"{entry}/{dcm}")
-                    h.update(sha256_file(dcm_path).encode())
-                    total_size += os.path.getsize(dcm_path)
+                    size = os.path.getsize(dcm_path)
+                    files.append({"path": f"{entry}/{dcm}", "role": "slice",
+                                  "content_hash": sha256_file(dcm_path), "size": size})
+                    total_size += size
                 samples.append({
                     "sample_id": entry,
                     "source_kind": "dicom_series",
                     "primary_filename": None,
                     "uri_path": f"{entry}/",
-                    "files": [{"path": f"{entry}/{f}", "role": "slice"} for f in dcm_files],
-                    "content_hash": h.hexdigest(),
+                    "files": files,
+                    "content_hash": dicom_series_hash(files),
                     "size": total_size,
                     "local_path": filepath,
                 })
@@ -252,7 +254,6 @@ def scan_s3_images(s3, bucket: str, prefix: str, objects: list[dict]) -> list[di
         })
 
     for sample_id in sorted(dicom_groups):
-        h = hashlib.sha256()
         total_size = 0
         files = []
         last_modified = None
@@ -260,19 +261,22 @@ def scan_s3_images(s3, bucket: str, prefix: str, objects: list[dict]) -> list[di
         for rel, obj in sorted(dicom_groups[sample_id], key=lambda item: item[0]):
             content_hash = _sha256_s3_object(
                 s3, bucket, obj["key"], obj.get("version_id"))
-            h.update(content_hash.encode())
             total_size += int(obj.get("size", 0))
             last_modified = obj.get("last_modified") or last_modified
             if obj.get("etag"):
                 etags.append(obj["etag"])
-            files.append({"path": rel, "role": "slice"})
+            record = {"path": rel, "role": "slice", "content_hash": content_hash,
+                      "size": int(obj.get("size", 0))}
+            if obj.get("version_id") not in (None, "", "null"):
+                record["version_id"] = obj["version_id"]
+            files.append(record)
         samples.append({
             "sample_id": sample_id,
             "source_kind": "dicom_series",
             "primary_filename": None,
             "uri_path": f"{sample_id}/",
             "files": files,
-            "content_hash": h.hexdigest(),
+            "content_hash": dicom_series_hash(files),
             "size": total_size,
             "last_modified": last_modified,
             "version_id": None,

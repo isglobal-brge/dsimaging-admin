@@ -22,6 +22,19 @@ def sha256_file(path: str) -> str:
     return h.hexdigest()
 
 
+def dicom_series_hash(files: list[dict]) -> str:
+    """dsImaging 0.7 series identity: sorted UTF-8 path/size/SHA-256 lines.
+
+    Object versions are locators, not content identity. Renaming a slice or
+    changing its size/bytes changes this digest; replacing identical bytes
+    with a new object version does not.
+    """
+    h = hashlib.sha256()
+    for item in sorted(files, key=lambda item: item["path"]):
+        h.update(f"{item['path']}\t{item['size']}\t{item['content_hash']}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
 def is_image_file(filename: str) -> bool:
     lower = filename.lower()
     return any(lower.endswith(ext) for ext in IMAGE_EXTENSIONS)
