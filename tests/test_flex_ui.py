@@ -1,0 +1,206 @@
+"""Bounded acceptance for the manager's real filesystem workflow and privacy boundary."""
+
+import io
+import json
+import os
+from pathlib import Path
+import stat
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+import zipfile
+
+import nibabel as nib
+import numpy as np
+import requests
+from streamlit.testing.v1 import AppTest
+
+from dsimaging_admin.collection import CollectionStore
+from dsimaging_admin.manager import (
+    audit, clear_intake, load_profile, pseudonym_secret, register_opal, save_profile, stage_uploads,
+)
+
+
+APP = Path(__file__).resolve().parents[1] / "src/dsimaging_admin/flex_ui.py"
+
+
+class Uploaded(io.BytesIO):
+    def __init__(self, name, data):
+        super().__init__(data)
+        self.name = name
+
+
+class ManagerTests(unittest.TestCase):
+    def test_profile_and_stable_pseudonym_secret_are_private(self):
+        with tempfile.TemporaryDirectory() as home:
+            config = {"backend": "s3", "bucket": "research", "access_key": "writer", "secret_key": "private-secret"}
+            save_profile(home, config)
+            self.assertEqual(load_profile(home), config)
+            self.assertEqual(stat.S_IMODE((Path(home) / "profile.json").stat().st_mode), 0o600)
+            key = pseudonym_secret(home)
+            self.assertEqual(pseudonym_secret(home), key)
+            self.assertEqual(stat.S_IMODE((Path(home) / ".pseudonym-key").stat().st_mode), 0o600)
+            audit(home, "connected", backend="s3", secret="private-secret", token="private-token")
+            log = (Path(home) / "manager-audit.jsonl").read_text()
+            self.assertNotIn("private-secret", log)
+            self.assertNotIn("private-token", log)
+
+    def test_staging_retries_and_zip_paths_are_checked(self):
+        with tempfile.TemporaryDirectory() as home:
+            content = b"reviewed-pixels" * 100000
+            uploaded = Uploaded("series/image.dcm", content)
+            progress = []
+            first = stage_uploads(home, [uploaded], lambda *args: progress.append(args))
+            second = stage_uploads(home, [uploaded])
+            self.assertEqual(first, second)
+            self.assertEqual(Path(first[0]).read_bytes(), content)
+            self.assertEqual(progress[-1][0], 1.0)
+            archive = io.BytesIO()
+            with zipfile.ZipFile(archive, "w") as handle:
+                handle.writestr("../../escape.dcm", b"bad")
+            with self.assertRaisesRegex(ValueError, "inside|relative"):
+                stage_uploads(home, [Uploaded("unsafe.zip", archive.getvalue())])
+            original = Path(home) / "original.nii"
+            original.write_bytes(b"source")
+            clear_intake(home)
+            self.assertFalse((Path(home) / "uploads").exists())
+            self.assertTrue(original.exists())
+
+    def test_opal_uses_private_credentials_without_overwriting(self):
+        session = Mock()
+        session.cookies = requests.cookies.RequestsCookieJar()
+        session.cookies.set("XSRF-TOKEN", "csrf")
+        session.get.side_effect = [Mock(status_code=200), Mock(status_code=404)]
+        session.post.return_value = Mock(status_code=201)
+        resource = {"project": "research", "name": "images-r1", "url": "imaging+dataset://research"}
+        result = register_opal(base_url="https://opal.example.test", token="manager-token", resource=resource,
+                               identity="reader", secret="reader-secret", session=session)
+        self.assertTrue(result["registered"])
+        self.assertNotIn("reader-secret", json.dumps(result))
+        self.assertTrue(session.get.call_args_list[0].args[0].endswith("/ws/system/subject-profile/_current"))
+        request = session.post.call_args
+        self.assertFalse(request.kwargs["allow_redirects"])
+        self.assertEqual(request.kwargs["headers"]["X-Opal-Auth"], "manager-token")
+        self.assertEqual(request.kwargs["headers"]["X-XSRF-TOKEN"], "csrf")
+        self.assertEqual(json.loads(request.kwargs["json"]["credentials"])["secret"], "reader-secret")
+        self.assertEqual(json.loads(request.kwargs["json"]["parameters"])["_package"], "dsImaging")
+        session.reset_mock()
+        session.get.side_effect = [Mock(status_code=200), Mock(status_code=200)]
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            register_opal(base_url="https://opal.example.test", token="manager-token", resource=resource, session=session)
+        session.post.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "HTTPS"):
+            register_opal(base_url="http://remote.example.test", token="secret", resource=resource, session=session)
+
+
+class FlexUIAcceptance(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.home = Path(self.temp.name) / "manager"
+        self.source = Path(self.temp.name) / "case001.nii.gz"
+        image = nib.Nifti1Image(np.arange(64, dtype=np.int16).reshape(4, 4, 4), np.eye(4))
+        image.header["descrip"] = b"original clinical free text"
+        nib.save(image, self.source)
+        self.environment = patch.dict(os.environ, {"DSIMAGING_HOME": str(self.home)})
+        self.environment.start()
+        self.app = AppTest.from_file(str(APP), default_timeout=15).run()
+
+    def tearDown(self):
+        self.environment.stop()
+        self.temp.cleanup()
+
+    def assert_clean(self):
+        self.assertFalse(self.app.exception, [item.value for item in self.app.exception])
+        self.assertFalse(self.app.error, [item.value for item in self.app.error])
+
+    def create_collection(self):
+        self.assertEqual(self.app.radio(key="connect_kind").value, "A local folder")
+        self.app.button(key="connect_submit").click().run()
+        self.app.text_input(key="new_collection").set_value("demo")
+        self.app.text_input(key="new_project").set_value("research")
+        self.app.button(key="FormSubmitter:create_collection-Create collection").click().run()
+        self.assert_clean()
+
+    def preview(self):
+        self.app.radio(key="page").set_value("Add images").run()
+        self.app.radio(key="intake_source").set_value("Folder on this machine").run()
+        self.app.text_input(key="intake_local").set_value(str(self.source))
+        self.app.text_input(key="intake_licence").set_value("Institution research permission")
+        self.app.text_area(key="intake_mapping").set_value('{"case001.nii.gz": "P001"}')
+        self.app.run()
+        self.app.button(key="intake_preview").click().run()
+        self.assert_clean()
+
+    def prepare(self):
+        self.app.checkbox(key="deid_metadata").check()
+        self.app.checkbox(key="deid_pixels").check().run()
+        self.app.button(key="intake_prepare").click().run()
+        self.assert_clean()
+
+    def test_folder_to_reviewed_release_resource_and_patient_deletion(self):
+        self.create_collection()
+        self.preview()
+        store = CollectionStore(load_profile(self.home))
+        self.assertIsNone(store.current("demo"))
+        self.assertTrue(self.app.button(key="intake_prepare").disabled)
+        self.assertTrue(self.app.button(key="intake_release").disabled)
+        self.prepare()
+        prepared = self.app.session_state["review_prepared"]
+        self.assertEqual(prepared[0]["patient_id"], "P001")
+        self.assertEqual(nib.load(prepared[0]["path"]).header["descrip"].item(), b"")
+        self.app.button(key="intake_release").click().run()
+        self.assert_clean()
+        self.assertEqual(self.app.radio(key="page").value, "Resource")
+        self.assertEqual(len(store.current("demo")["assets"]), 1)
+        self.assertFalse((self.home / "prepared").exists())
+        plan = store.resource_settings("demo", target="opal")
+        self.assertFalse(plan["registered"])
+        self.assertIn("resource", plan)
+        self.app.radio(key="page").set_value("Collections").run()
+        self.assertTrue(self.app.button(key="delete_submit").disabled)
+        self.app.text_input(key="delete_confirmation").set_value("P001").run()
+        self.app.button(key="delete_submit").click().run()
+        self.assert_clean()
+        self.assertFalse(store.current("demo")["assets"])
+        self.assertTrue(self.source.exists())
+        self.assertTrue(self.app.session_state["deletion_receipt"][0]["compute_cache_coordination_required"])
+
+    def test_source_change_after_review_requires_fresh_preview(self):
+        self.create_collection()
+        self.preview()
+        nib.save(nib.Nifti1Image(np.zeros((4, 4, 4), dtype=np.int16), np.eye(4)), self.source)
+        self.app.checkbox(key="deid_metadata").check()
+        self.app.checkbox(key="deid_pixels").check().run()
+        self.app.button(key="intake_prepare").click().run()
+        self.assertFalse(self.app.exception)
+        self.assertTrue(any("changed after the preview" in message.value for message in self.app.error))
+        self.assertIsNone(CollectionStore(load_profile(self.home)).current("demo"))
+
+    def test_connector_preview_keeps_series_provenance_and_drops_transport_inventory(self):
+        self.create_collection()
+        connector = Mock()
+        connector.discover.return_value = [{"series_id": "1.2.3", "expected_instances": 1,
+                                            "provenance": {"connector": "dicomweb", "source": "https://source.example.test",
+                                                           "licence": "Institution research permission", "source_doi": "10.example/source"}}]
+        connector.stage.return_value = [self.source]
+        with patch("dsimaging_admin.connectors.DICOMwebConnector", return_value=connector):
+            self.app.radio(key="page").set_value("Add images").run()
+            self.app.radio(key="intake_source").set_value("DICOMweb, XNAT or IDC").run()
+            self.app.text_input(key="source_endpoint").set_value("https://source.example.test")
+            self.app.text_input(key="source_study").set_value("1.2.3")
+            self.app.text_input(key="source_licence").set_value("Institution research permission")
+            self.app.button(key="source_discover").click().run()
+            self.app.multiselect(key="source_selected").set_value([0]).run()
+            self.app.button(key="source_stage").click().run()
+            self.app.button(key="intake_preview").click().run()
+            self.prepare()
+            self.app.button(key="intake_release").click().run()
+        self.assert_clean()
+        revision = CollectionStore(load_profile(self.home)).current("demo")
+        self.assertEqual(revision["assets"][0]["provenance"]["source_doi"], "10.example/source")
+        self.assertNotIn("series_sources", json.dumps(revision))
+        self.assertNotIn(str(self.source), json.dumps(revision))
+
+
+if __name__ == "__main__":
+    unittest.main()
