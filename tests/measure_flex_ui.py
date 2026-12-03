@@ -1,9 +1,10 @@
-"""Bounded UI acceptance and timing with an existing public AMOS sample.
+"""Bounded UI acceptance and timing with the pinned public LCTSC sample.
 
-This is administrator setup automation, not an analyst script. It opens no
-external service and registers no resource. Run after installing the package:
+This is administrator setup automation, not an analyst script. It registers no
+resource. Sample acquisition uses TCIA unless an offline mirror is selected.
+Run after installing the package:
 
-  python tests/measure_flex_ui.py --home /tmp/dsimaging-ui-demo --output timing.json
+  python tests/measure_flex_ui.py --home ./ui-demo --output timing.json
 """
 
 import argparse
@@ -25,22 +26,26 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--home", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--download", action="store_true", help="Ignore existing public files and include a fresh verified download")
+    acquisition = parser.add_mutually_exclusive_group()
+    acquisition.add_argument("--download", action="store_true", help="Ignore the mirror environment override and measure a fresh verified download")
+    acquisition.add_argument("--mirror", type=Path, help="Use pinned archives in this local folder; never contact TCIA")
     args = parser.parse_args()
     if (args.home / "profile.json").exists():
         parser.error("Choose a new manager home to measure first run.")
     if args.download:
-        os.environ["DSIMAGING_SAMPLE_BASE"] = str(args.home / "no-existing-samples")
-    sample = public_sample_sources()["amos"]
-    source = Path(sample["paths"][0])
-    if not source.exists() and not args.download:
-        parser.error("The existing public AMOS sample is unavailable.")
+        if (args.home / "cache" / "public-samples").exists():
+            parser.error("Choose a home without a sample cache for a fresh download.")
+        os.environ.pop("DSIMAGING_SAMPLE_BASE", None)
+    if args.mirror:
+        os.environ["DSIMAGING_SAMPLE_BASE"] = str(args.mirror.resolve())
+    sample = public_sample_sources()["lctsc"]
+    acquisition_mode = "offline mirror" if os.environ.get("DSIMAGING_SAMPLE_BASE") else "on-demand download/cache"
     os.environ["DSIMAGING_HOME"] = str(args.home.resolve())
     start = time.perf_counter()
-    app = AppTest.from_file(dsimaging_admin.flex_ui.__file__, default_timeout=120).run()
+    app = AppTest.from_file(dsimaging_admin.flex_ui.__file__, default_timeout=660).run()
     app.button(key="connect_submit").click().run()
-    app.text_input(key="new_collection").set_value("public-amos")
-    app.text_input(key="new_title").set_value("AMOS public sample")
+    app.text_input(key="new_collection").set_value("public-lctsc")
+    app.text_input(key="new_title").set_value("LCTSC public sample")
     app.text_input(key="new_project").set_value("public_samples")
     app.button(key="FormSubmitter:create_collection-Create collection").click().run()
     app.radio(key="page").set_value("Add images").run()
@@ -60,12 +65,12 @@ def main():
     assert not app.error, [item.value for item in app.error]
     assert app.radio(key="page").value == "Resource"
     store = CollectionStore(load_profile(args.home))
-    revision = store.current("public-amos")
-    settings = store.resource_settings("public-amos", target="opal")
+    revision = store.current("public-lctsc")
+    settings = store.resource_settings("public-lctsc", target="opal")
     record = {"mode": "real filesystem + Streamlit AppTest", "ui_seconds": elapsed,
-              "source": "fresh verified AMOS download" if args.download else str(source), "source_bytes": source_bytes,
+              "source": sample["provenance"]["source"], "acquisition": acquisition_mode, "source_bytes": source_bytes,
               "source_doi": sample["provenance"]["source_doi"], "licence": sample["provenance"]["licence"],
-              "source_download_included": args.download, "human_review_time_included": False,
+              "source_acquisition_included": True, "human_review_time_included": False,
               "home": str(args.home.resolve()), "ui_module": dsimaging_admin.flex_ui.__file__,
               "ui_source_sha256": hashlib.sha256(Path(dsimaging_admin.flex_ui.__file__).read_bytes()).hexdigest(),
               "package_version": importlib.metadata.version("dsimaging-admin"),
@@ -73,7 +78,7 @@ def main():
               "assets": len(revision["assets"]), "patient_count": len({asset["patient_id"] for asset in revision["assets"]}),
               "revision": revision["revision"], "resource_settings": settings,
               "registered": False, "commands_for_manager": ["uv tool install .", "dsimaging start"],
-              "limits": ("Fresh sample download included. " if args.download else "Sample was already downloaded. ") +
+              "limits": "Sample acquisition and hash verification included. " +
                         "Timing automates the UI and excludes human metadata/pixel review. No Opal server contacted."}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(record, indent=2) + "\n")

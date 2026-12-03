@@ -737,74 +737,51 @@ def prepare_assets(paths: Iterable[str | Path] | str | Path, *, staging_dir: str
     return result
 
 
-def public_sample_sources(base: str | Path = "/workspace/dsimaging/design/astra") -> dict:
-    """Locate the existing small public examples, without network or new copies."""
-    base = Path(base)
-    return {
-        "lung1": {"paths": [str(base / "case-studies-evidence/samples" / f"LUNG1-00{n}-{kind}.zip")
-                             for n in (1, 2) for kind in ("CT", "RTSTRUCT")],
-                  "archive_hashes": {
-                      "LUNG1-001-CT.zip": "2a0038a4cc57dd7e1efee0740f253b1aa0893f06c829bcb31b16888c29c3a9f1",
-                      "LUNG1-001-RTSTRUCT.zip": "811350e1a00df34d3932c0fa47b437e90521e60b0bda0ea7db4c07bfcf122c4a",
-                      "LUNG1-002-CT.zip": "26bf43d5bd476fa86f7c7df5b6201bf18194c36505a56dab5b866b80db44a84c",
-                      "LUNG1-002-RTSTRUCT.zip": "29001873f2fd96e9156a415e87a254fc9e11459bb71b9ff3cae298df727d4a2e"},
-                  "provenance": {"source_is_public": True, "source_doi": "10.7937/K9/TCIA.2015.PF0M9REI",
-                                 "licence": "CC BY-NC 3.0", "source": "TCIA NSCLC-Radiomics"}},
-        "amos": {"paths": [str(base / "case-studies-open-evidence/samples/amos-0088")],
-                 "provenance": {"source_is_public": True, "source_doi": "10.5281/zenodo.7262581",
-                                "licence": "CC BY 4.0", "source": "AMOS22; sample 0088"}},
-        "lctsc": {"paths": [str(base / "case-studies-open-evidence/samples/LCTSC-Test-S1-101-CT.zip")],
-                  "archive_hashes": {"LCTSC-Test-S1-101-CT.zip": "aad2e34a975d099ba2c8bb28637e3ba05c44da8de6380c08439fb225a5d2dd5b"},
-                  "provenance": {"source_is_public": True, "source_doi": "10.7937/K9/TCIA.2017.3r3fvz08",
-                                 "licence": "CC BY 3.0", "source": "TCIA LCTSC; test S1-101"}},
-    }
+def public_sample_sources(base: str | Path | None = None) -> dict:
+    """Return packaged source pins and terms without downloading anything.
 
-
-def prepare_public_sample(staging_dir: str | Path, *, sample: str = "three-cases",
-                          base: str | Path = "/workspace/dsimaging/design/astra") -> list[dict]:
-    """Prepare already-downloaded public examples, without network downloads.
-
-    ``three-cases`` is the earlier acceptance cohort: LUNG1-001/-002 CT+RTSTRUCT
-    and LCTSC-Test-S1-101 CT. ``amos`` is a smaller NIfTI+mask UI example. Original
-    source ZIPs are hash-recorded, retained unchanged; temporary extraction is
-    removed. Public-source status is explicit and conveys no new de-id claim.
+    ``base`` or ``DSIMAGING_SAMPLE_BASE`` selects an optional local mirror of
+    the archive filenames. It never replaces the packaged hashes or licences.
     """
+    from .samples import sample_manifest
+
+    sources = sample_manifest()["samples"]
+    mirror = base if base is not None else os.environ.get("DSIMAGING_SAMPLE_BASE")
+    if mirror:
+        for name, source in sources.items():
+            source["paths"] = ([str(Path(mirror).expanduser() / "amos-0088")] if name == "amos" else
+                               [str(Path(mirror).expanduser() / asset["filename"]) for asset in source["assets"]])
+    return sources
+
+
+def prepare_public_sample(staging_dir: str | Path, *, sample: str = "lctsc",
+                          base: str | Path | None = None, cache_dir: str | Path | None = None,
+                          progress=None) -> list[dict]:
+    """Download, verify and prepare a pinned public sample in the manager cache.
+
+    LCTSC CT + contours is the default (CC BY 3.0). Explicit ``lung1``,
+    ``three-cases`` and ``amos`` selections remain available with their own
+    recorded terms; AMOS has conflicting reuse notices. This administrator API
+    preserves public bytes. Review source rights, metadata and pixels before
+    releasing the returned assets to a collection.
+    """
+    from .manager import home_path
+    from .samples import download_public_sample
+
     sources = public_sample_sources(base)
     names = ["lung1", "lctsc"] if sample == "three-cases" else [sample]
     if any(name not in sources for name in names):
-        raise IntakeError("Choose three-cases, lung1, lctsc or amos")
+        raise IntakeError("Choose lctsc, three-cases, lung1 or amos")
+    cache = Path(cache_dir) if cache_dir is not None else home_path() / "cache" / "public-samples"
     output = _private_directory(Path(staging_dir))
     assets = []
-    for name in names:
-        source = sources[name]
-        if not all(Path(p).exists() for p in source["paths"]):
-            if name != "amos":
-                raise IntakeError("This public example is not present locally; choose AMOS or your own permitted source")
-            from .samples import download_public_sample
-            source = dict(source, paths=[str(download_public_sample(output / "sample-cache"))])
-        if name == "amos":
-            from .samples import AMOS_MEMBERS
-            sample_dir = Path(source["paths"][0])
-            if any(sha256_file(sample_dir / member["filename"]) != member["sha256"] for member in AMOS_MEMBERS):
-                raise IntakeError("Local AMOS sample differs from its pinned source hashes")
-        with tempfile.TemporaryDirectory(prefix="sample-intake-", dir=output) as temp:
-            paths = []
-            archive_hashes = []
-            for index, filename in enumerate(source["paths"]):
-                path = Path(filename)
-                if path.suffix == ".zip":
-                    archive_hash = sha256_file(path)
-                    if archive_hash != source["archive_hashes"][path.name]:
-                        raise IntakeError("Local public sample archive differs from its pinned source hash")
-                    # These known TCIA archives also carry download-index CSVs;
-                    # the selected public sample is the DICOM series inventory.
-                    paths.extend(p for p in safe_extract_zip(path, Path(temp) / str(index), max_bytes=200_000_000)
-                                 if p.suffix.lower() == ".dcm")
-                    archive_hashes.append({"name": path.name, "sha256": archive_hash})
-                else:
-                    paths.append(path)
-            provenance = dict(source["provenance"], source_archives=archive_hashes,
-                              review="Existing public research sample; source terms and archive identity recorded")
-            assets.extend(prepare_assets(paths, staging_dir=output / name, provenance=provenance))
+    for index, name in enumerate(names):
+        def advance(fraction, message):
+            if progress:
+                progress((index + fraction) / len(names), message)
+        folder = download_public_sample(cache, sample=name, base=base, progress=advance)
+        provenance = dict(sources[name]["provenance"], source_assets=sources[name]["assets"],
+                          review="Pinned public research sample; review source terms, metadata and pixels before release")
+        assets.extend(prepare_assets([folder], staging_dir=output / name, provenance=provenance))
     _atomic_json(output / "prepared.json", {"assets": assets, "public_sample": sample})
     return assets

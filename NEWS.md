@@ -19,8 +19,15 @@
 
 # NEWS
 
-## 0.4.0 — unpublished store-flex branch
+## 0.4.0 (unreleased)
 
+- The public-sample UI now loads LCTSC CT and contours under CC BY 3.0 from a
+  packaged source manifest. On-demand downloads show progress, verify all member
+  sizes and SHA-256 hashes, and reuse the private manager cache offline.
+  `DSIMAGING_SAMPLE_BASE` optionally points to a flat local archive mirror.
+  Source terms and attribution follow the assets into release. Explicit legacy
+  sample API selections remain available; AMOS provenance now flags conflicting
+  reuse notices instead of claiming unrestricted CC BY reuse.
 - Resource fields, private downloads, CLI settings and direct Opal registration
   now use dsImaging 0.7.0's pinned `imaging+collection` contract. Armadillo gets a
   ready-to-upload protected descriptor and its rawfile Resource fields. No

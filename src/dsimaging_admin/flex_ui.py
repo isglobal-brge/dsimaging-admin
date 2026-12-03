@@ -508,24 +508,23 @@ def render_add_images(home: Path, store: CollectionStore) -> None:
         st.caption("The preview reads this path locally. Source originals are kept; only prepared copies are released to the store.")
     elif source == "Try a public sample":
         from dsimaging_admin.ingest import public_sample_sources
-        sample = public_sample_sources(os.environ.get("DSIMAGING_SAMPLE_BASE", "/workspace/dsimaging/design/astra"))["amos"]
-        provenance = sample["provenance"]
-        st.write("Try one AMOS22 image and its mask, about 15 MB, published under CC BY 4.0. Source DOI: 10.5281/zenodo.7262581.")
-        if st.button("Load public AMOS sample", key="intake_sample"):
+        from dsimaging_admin.samples import download_public_sample
+        sample = public_sample_sources()["lctsc"]
+        provenance = dict(sample["provenance"], source_assets=sample["assets"])
+        st.write("Try one LCTSC CT scan and its contours, about 30 MB, published under CC BY 3.0.")
+        st.markdown(f"[Dataset and attribution](https://doi.org/{provenance['source_doi']}) · "
+                    f"[Licence]({provenance['licence_url']})")
+        with st.expander("Sample source and attribution"):
+            st.write(provenance["attribution"])
+            st.write("Original DICOM bytes are preserved for review. Prepared copies record any later privacy changes.")
+        if st.button("Load public LCTSC sample", key="intake_sample"):
+            _clear_review()
             try:
-                with st.spinner("Loading and verifying the public sample…"):
-                    folder = Path(sample["paths"][0])
-                    if not folder.exists():
-                        from dsimaging_admin.samples import download_public_sample
-                        folder = download_public_sample(home / "uploads" / "public-amos")
-                    else:
-                        from dsimaging_admin.ingest import sha256_file
-                        from dsimaging_admin.samples import AMOS_MEMBERS
-                        if any(not (folder / item["filename"]).is_file() or
-                               sha256_file(folder / item["filename"]) != item["sha256"] for item in AMOS_MEMBERS):
-                            raise ValueError("The local public sample does not match the pinned source hashes.")
-                    st.session_state["review_sample_paths"] = [str(folder)]
-                st.success("Public image and mask are ready for a local preview.")
+                progress = st.progress(0.0, text="Checking the public sample cache…")
+                folder = download_public_sample(home / "cache" / "public-samples",
+                                                progress=lambda fraction, text: progress.progress(fraction, text=text))
+                st.session_state["review_sample_paths"] = [str(folder)]
+                st.success("Public CT and contours are verified and ready for a local preview.")
             except Exception as exc:
                 _error(exc)
         paths = st.session_state.get("review_sample_paths", [])

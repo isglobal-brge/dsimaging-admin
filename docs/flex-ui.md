@@ -32,8 +32,73 @@ The folder backend works only where the compute node can read the same absolute 
 ## Try the public sample
 
 Run `dsimaging start` with a fresh private home. Create a collection, choose
-**Try a public sample**, and load AMOS image/mask case 0088. The manager downloads
-only the two pinned members (about 15 MB), verifies their hashes and records
-DOI `10.5281/zenodo.7262581` and CC BY 4.0. Review pixels and metadata, prepare
-copies and release. This one-patient example teaches collection management;
-DataSHIELD aggregate gates still apply.
+**Try a public sample**, and load **LCTSC-Test-S1-101**, a CT series and its
+RTSTRUCT contours (about 30 MB transferred). The source is
+[TCIA LCTSC](https://www.cancerimagingarchive.net/collection/lctsc/), licensed
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/),
+[DOI 10.7937/K9/TCIA.2017.3R3FVZ08](https://doi.org/10.7937/K9/TCIA.2017.3R3FVZ08).
+The source panel displays attribution to Yang, Sharp, Veeraraghavan, Van Elmpt,
+Dekker, Lustberg and Gooding (2017); that citation, licence and DOI accompany
+prepared and released assets. Original source bytes are unchanged; privacy
+preparation records subsequent changes. Review pixels, metadata and source terms,
+prepare copies and release. This one-patient example teaches collection
+management; DataSHIELD aggregate gates still apply.
+
+No images ship in the package. `dsimaging_admin/public-samples.json` ships the
+source URLs, exact series, complete archive-member names, expanded sizes and
+SHA-256 digests, transfer limits, licences, DOI and attribution. TCIA regenerates
+ZIP timestamps, so the complete member inventory is pinned rather than the
+changing ZIP envelope. Images become available only after all members pass.
+Progress shows transfer, verification and readiness. Transfers have a ten-minute
+budget plus at most one 30-second socket-read timeout. A failure leaves no
+partially verified archive for reuse; retrying reuses completed verified archives.
+
+The cache is `<manager-home>/cache/public-samples` (normally
+`~/.dsimaging/cache/public-samples`). It is separate from unfinished private
+intake and remains available offline. Every cache reuse rechecks the archives
+and extracted images. Corrupt downloaded archives are fetched again; changed
+extracted images are recreated from a verified archive. The cache contains only
+these public source bytes, and may be deleted when no sample review is active.
+
+For an offline mirror, copy these two files from a connected manager's
+`cache/public-samples/lctsc/archives` directory into a local folder:
+
+- `LCTSC-Test-S1-101-CT.zip`
+- `LCTSC-Test-S1-101-RTSTRUCT.zip`
+
+Then start the manager with that folder selected:
+
+```bash
+DSIMAGING_SAMPLE_BASE="$PWD/sample-mirror" dsimaging start
+```
+
+An override changes only the source location, never the trusted hashes or terms.
+Mirror files are verified and copied into the private manager cache; originals
+are retained. A missing or corrupt mirror fails clearly without a network
+fallback. Without a mirror or a verified cache, offline acquisition reports how
+to retry online or configure `DSIMAGING_SAMPLE_BASE`.
+
+Administrator automation can call `prepare_public_sample(staging_dir,
+sample="lctsc", cache_dir=..., base=..., progress=...)`; omitted `cache_dir`
+uses the manager cache. `public_sample_sources()` reads the packaged metadata
+without downloading. The explicit `lung1` and `three-cases` API selections remain
+available under their recorded CC BY-NC 3.0 / CC BY 3.0 terms. The explicit `amos`
+selection retains its small range downloader for compatibility, but its
+[Zenodo record](https://zenodo.org/records/7262581) and
+[upstream notices](https://github.com/JunMa11/AMOS) conflict on reuse terms.
+It is not the default or the UI example, and its provenance flags those terms
+for review. Its offline mirror uses `amos-0088/imagesTr.nii.gz` and
+`amos-0088/labelsTr.nii.gz` with the same pinned hashes.
+
+To measure the real Streamlit flow after installing the package:
+
+```bash
+python tests/measure_flex_ui.py --home ./ui-demo --output timing.json --download
+# Or use local mirror archives, without contacting TCIA:
+python tests/measure_flex_ui.py --home ./ui-offline --output timing-offline.json --mirror ./sample-mirror
+```
+
+Use a fresh home. Timing includes sample acquisition and verification, but
+excludes human metadata/pixel review and does not register an Opal resource.
+The pytest suite uses synthetic DICOM served by a local HTTP fixture; it does
+not download public data.

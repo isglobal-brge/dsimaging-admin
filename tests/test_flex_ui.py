@@ -26,6 +26,57 @@ from dsimaging_admin.manager import (
 APP = Path(__file__).resolve().parents[1] / "src/dsimaging_admin/flex_ui.py"
 
 
+def sample_app(home, monkeypatch):
+    monkeypatch.setenv("DSIMAGING_HOME", str(home))
+    app = AppTest.from_file(str(APP), default_timeout=15).run()
+    app.button(key="connect_submit").click().run()
+    app.text_input(key="new_collection").set_value("public-lctsc")
+    app.text_input(key="new_project").set_value("samples")
+    app.button(key="FormSubmitter:create_collection-Create collection").click().run()
+    app.radio(key="page").set_value("Add images").run()
+    return app.radio(key="intake_source").set_value("Try a public sample").run()
+
+
+def test_public_sample_http_review_release_and_cached_retry(tmp_path, monkeypatch, public_sample_server):
+    home = tmp_path / "manager"
+    app = sample_app(home, monkeypatch)
+    assert app.button(key="intake_preview").disabled
+    app.button(key="intake_sample").click().run()
+    assert not app.exception and not app.error
+    assert app.get("progress")[0].proto.value == 100
+    assert public_sample_server.requests == 1
+    app.button(key="intake_sample").click().run()
+    assert public_sample_server.requests == 1
+    app.button(key="intake_preview").click().run()
+    assert not app.exception and not app.error
+    assert app.button(key="intake_prepare").disabled
+    app.selectbox(key="deid_profile").set_value("Public source — preserve reviewed bytes")
+    app.checkbox(key="deid_metadata").check()
+    app.checkbox(key="deid_pixels").check().run()
+    app.button(key="intake_prepare").click().run()
+    app.button(key="intake_release").click().run()
+    assert not app.exception and not app.error
+    assert app.radio(key="page").value == "Resource"
+    assets = CollectionStore(load_profile(home)).current("public-lctsc")["assets"]
+    assert len(assets) == 2
+    assert all(a["provenance"]["source_doi"] == "10.7937/K9/TCIA.2017.3R3FVZ08" for a in assets)
+    assert all(a["provenance"]["attribution"] for a in assets)
+    assert (home / "cache/public-samples/lctsc/files").is_dir()
+
+
+def test_public_sample_offline_message_and_retry(tmp_path, monkeypatch, public_sample_server):
+    app = sample_app(tmp_path / "manager", monkeypatch)
+    public_sample_server.status = 503
+    app.button(key="intake_sample").click().run()
+    assert not app.exception
+    assert any("offline" in item.value and "DSIMAGING_SAMPLE_BASE" in item.value for item in app.error)
+    assert app.button(key="intake_preview").disabled
+    public_sample_server.status = 200
+    app.button(key="intake_sample").click().run()
+    assert not app.exception and not app.error
+    assert not app.button(key="intake_preview").disabled
+
+
 class Uploaded(io.BytesIO):
     def __init__(self, name, data):
         super().__init__(data)

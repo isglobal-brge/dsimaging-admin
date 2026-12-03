@@ -32,7 +32,7 @@ need that build. It can take ten minutes and 1300 MiB of temporary space.
 2. Create a project and collection in **Collections**.
 3. In **Add images**, choose files/folders, a ZIP, a path on the manager machine,
    or a configured DICOMweb, XNAT or IDC source. **Try a public sample** loads the
-   small AMOS example for learning the manager workflow.
+   one pinned LCTSC CT scan and its contours for learning the manager workflow.
 4. Review privacy, pixels, metadata, source rights and QC. Map source identities
    to the patient key in the clinical table with **Edit table** or a UTF-8 CSV
    containing `source,patient_id`. IDs are text, preserving leading zeros.
@@ -47,8 +47,13 @@ need that build. It can take ten minutes and 1300 MiB of temporary space.
 ![Patient mapping with text identifiers](docs/images/patient-mapping.png)
 
 These screenshots illustrate the manager view; patient details are not part of
-the analyst interface. The AMOS sample is public, licensed CC BY 4.0, with
-[dataset DOI](https://doi.org/10.5281/zenodo.7262581). Its single patient does not
+the analyst interface. The default [LCTSC sample](https://www.cancerimagingarchive.net/collection/lctsc/)
+is licensed CC BY 3.0, with [dataset DOI](https://doi.org/10.7937/K9/TCIA.2017.3R3FVZ08).
+The manager downloads about 30 MB on demand into its private cache, shows progress,
+and checks every member's size and SHA-256 before preview. For offline use, set
+`DSIMAGING_SAMPLE_BASE` to a folder holding the pinned archives; see the
+[sample and mirror instructions](docs/flex-ui.md#try-the-public-sample).
+Its single patient does not
 meet ordinary DataSHIELD aggregate gates. Privacy preparation removes selected
 identifiers but still requires review of burned-in pixels, faces and modality
 metadata. It is not a blanket anonymisation certificate.

@@ -24,7 +24,10 @@ included and reviewed. ZIP extraction rejects traversal, symbolic/special files,
 duplicate destinations, encrypted archives and configured file/expanded-byte
 limits. Existing output may be retried only when its bytes match. Source folders
 reject symbolic links. The dedicated public-sample loader selects the DICOM
-members of the known TCIA ZIPs and omits their downloader inventory CSVs.
+members of the pinned TCIA ZIPs and omits non-image members from intake while
+verifying and retaining the complete archive. Its default LCTSC case, cache,
+offline mirror and source attribution are documented in the
+[public sample walkthrough](flex-ui.md#try-the-public-sample).
 
 ## Manager API and review
 
