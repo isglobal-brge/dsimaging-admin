@@ -226,6 +226,35 @@ class FlexUIAcceptance(unittest.TestCase):
         expected = prepared[[asset["asset_id"] for asset in preview["assets"]].index(reference["asset_id"])]["asset_id"]
         self.assertEqual(prepared_mask["derived_from"], [expected])
 
+    def test_bundled_network_default_and_explicit_private_binding(self):
+        with patch.dict(os.environ, {"DSIMAGING_BUNDLED_HOST": "127.0.0.1"}):
+            self.app.radio(key="connect_kind").set_value("A bundled S3 managed for me").run()
+            self.assertEqual(self.app.radio(key="connect_bind").value, "This machine only")
+            self.app.radio(key="connect_bind").set_value("Private compute network (all interfaces)").run()
+            actual = {"backend": "s3", "provider": "bundled", "endpoint": "http://127.0.0.1:19010",
+                      "bucket": "imaging-data", "host": "0.0.0.0", "port": 19010}
+            with patch("dsimaging_admin.bundled.start", return_value=actual) as start, \
+                    patch("dsimaging_admin.collection.CollectionStore") as store:
+                store.return_value.list_collections.return_value = []
+                self.app.button(key="connect_submit").click().run()
+        self.assert_clean()
+        self.assertEqual(start.call_args.kwargs["host"], "0.0.0.0")
+        self.assertEqual(load_profile(self.home)["host"], "0.0.0.0")
+
+    def test_existing_bundled_binding_overrides_environment_and_is_not_editable(self):
+        service_root = self.home / "bundled-s3"
+        service_root.mkdir(parents=True)
+        (service_root / "service.json").write_text(json.dumps({"host": "0.0.0.0", "port": 19011}))
+        with patch.dict(os.environ, {"DSIMAGING_BUNDLED_HOST": "127.0.0.1"}):
+            self.app.radio(key="connect_kind").set_value("A bundled S3 managed for me").run()
+        self.assert_clean()
+        binding = next(widget for widget in self.app.radio if widget.label == "S3 connections from")
+        port = next(widget for widget in self.app.number_input if widget.label == "Local S3 port")
+        self.assertTrue(binding.disabled)
+        self.assertEqual(binding.value, "Private compute network (all interfaces)")
+        self.assertTrue(port.disabled)
+        self.assertEqual(port.value, 19011)
+
 
 if __name__ == "__main__":
     unittest.main()

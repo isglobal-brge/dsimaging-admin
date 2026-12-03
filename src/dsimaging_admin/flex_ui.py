@@ -173,15 +173,33 @@ def render_connection(home: Path, profile: dict | None = None) -> None:
         st.caption("Use a writer identity here. Give DataSHIELD a separate reader identity. Credentials are saved privately on this machine.")
     else:
         st.info("dsimaging installs a pinned, hash-verified Versity S3 Gateway binary and manages it on this machine.")
-        st.caption("The local service uses a private data folder and separate writer and reader identities. It listens on localhost.")
-        port = st.number_input("Local S3 port", min_value=1024, max_value=65535, value=19010, key="connect_port")
+        st.caption("The local service uses a private data folder and separate writer and reader identities.")
+        service_root = _managed_root(home, existing)
+        saved_path = service_root / "service.json"
+        saved_service = json.loads(saved_path.read_text()) if saved_path.exists() else {}
+        default_host = saved_service.get("host", os.environ.get("DSIMAGING_BUNDLED_HOST", "127.0.0.1"))
+        if not saved_service and default_host not in {"127.0.0.1", "0.0.0.0", "::1"}:
+            raise ValueError("DSIMAGING_BUNDLED_HOST must be 127.0.0.1, ::1 or 0.0.0.0.")
+        network_choices = ["This machine only", "Private compute network (all interfaces)"]
+        binding_key = f"_saved_{default_host}_{saved_service.get('port', 19010)}" if saved_service else ""
+        port = st.number_input("Local S3 port", min_value=1024, max_value=65534,
+                               value=int(saved_service.get("port", 19010)), disabled=bool(saved_service), key="connect_port" + binding_key)
+        with st.expander("Network options"):
+            network = st.radio("S3 connections from", network_choices,
+                               index=0 if default_host in {"127.0.0.1", "::1"} else 1,
+                               disabled=bool(saved_service), key="connect_bind" + binding_key)
+            st.caption("For remote access, restrict the port to compute nodes with firewall rules and use an HTTPS proxy. "
+                       "Inside a container this binds its network; host port publishing still controls access.")
+        bind_host = (default_host if saved_service else "0.0.0.0" if network == network_choices[1]
+                     else "::1" if default_host == "::1" else "127.0.0.1")
+        if saved_service:
+            st.caption(f"Saved service: {bind_host}:{int(port)}. Reconnecting preserves its saved binding and port.")
     if st.button("Connect store" if profile else "Create my store", type="primary", key="connect_submit"):
         try:
             with st.spinner("Connecting your store…"):
                 if choice == STORE_CHOICES[2]:
                     from dsimaging_admin import bundled
-                    service_root = home / "bundled-s3"
-                    candidate = bundled.start(service_root, port=int(port))
+                    candidate = bundled.start(service_root, port=int(port), host=bind_host)
                     candidate.update({"backend": "s3", "managed": True, "managed_root": str(service_root)})
                 if candidate["backend"] == "filesystem":
                     # Preserve an institution's existing ACL/mode on its store.
