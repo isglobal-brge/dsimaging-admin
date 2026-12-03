@@ -33,10 +33,13 @@ anonymous. See [UI walkthrough](docs/flex-ui.md) and [ingestion](docs/ingestion-
 
 Read [collection contract](docs/collection-contract.md), [installation and privacy](docs/install-modes.md),
 [backend decision](docs/backend-decision.md), and [repository merge](docs/repository-merge.md).
-The current reader has limited projection support; the exact proposed changes
-are documented with the contract. In particular a filesystem Resource currently
-needs the automatically generated protected registry mounted in the R profile.
-No dsImaging source is changed by this package.
+With dsImaging 0.7.0 or later, the Resource screen and `dsimaging resource`
+produce the pinned `imaging+collection` URL, identity and secret directly.
+Copy the fields, download the private settings, or register with your Opal
+account. Armadillo uses the supplied protected JSON descriptor and resource
+form fields. Filesystem compute nodes read the same absolute data path; no
+registry mount, resource conversion or extra reader option is needed. See
+[DataSHIELD resource setup](docs/reader-changes.md).
 
 ## Explicit jobs and advanced operations
 

@@ -9,7 +9,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import requests
 import streamlit as st
@@ -18,6 +21,7 @@ from dsimaging_admin.collection import CollectionStore
 from dsimaging_admin.manager import (
     audit, clear_intake, home_path, load_profile, private_directory,
     pseudonym_secret, register_opal, save_profile, stage_uploads,
+    mapping_from_rows, read_mapping_csv,
 )
 
 
@@ -225,20 +229,98 @@ def _collection_picker(store: CollectionStore, key: str) -> tuple[str | None, li
     return selected, rows
 
 
-def _asset_rows(assets: list[dict]) -> list[dict]:
-    return [{"Asset": asset.get("asset_id", ""), "Patient": asset.get("patient_id", ""),
-             "Case": asset.get("case_id", ""), "Series": asset.get("series_id", ""),
-             "Type": asset.get("kind", ""), "Role": asset.get("role", "image"),
-             "Derived from": ", ".join(asset.get("derived_from", [])),
-             "Geometry": json.dumps(asset.get("geometry", {}), sort_keys=True)}
-            for asset in assets]
+def _local_time(value: str | None) -> str:
+    if not value:
+        return "Not released"
+    zone = ZoneInfo(st.context.timezone or "UTC")
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(zone).strftime("%d %b %Y, %H:%M %Z")
+
+
+def _size_label(size: int) -> str:
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1024 or unit == "TB":
+            return f"{size:,.0f} B" if unit == "B" else f"{size:,.1f} {unit}"
+        size /= 1024
+
+
+def _asset_description(asset: dict) -> str:
+    for field in ("description", "series_description"):
+        if asset.get(field):
+            return str(asset[field])
+    files = asset.get("files", [])
+    if len(files) == 1:
+        filename = Path(files[0].get("relative_path", files[0].get("uri", "")) if isinstance(files[0], dict) else files[0]).name
+    else:
+        filename = Path(asset.get("path", asset.get("uri", ""))).name
+    if len(files) > 1:
+        return f"{len(files):,} files · " + ("DICOM series" if asset.get("kind", "").startswith(("dicom", "rt")) else "image bundle")
+    if filename and not re.fullmatch(r"asset-[0-9a-f]{24}(?:\..+)?", filename):
+        return filename
+    # Prepared filenames may be opaque IDs; keep those in Asset details.
+    kind = {"nifti": "NIfTI", "dicom": "DICOM", "wsi": "WSI"}.get(asset.get("kind"), asset.get("kind", "Image"))
+    label = kind + " " + asset.get("role", "image")
+    shape = asset.get("geometry", {}).get("shape", [])
+    return label + (" · " + " × ".join(str(length) for length in shape) if shape else "")
+
+
+def _asset_rows(assets: list[dict], all_assets: list[dict] | None = None) -> list[dict]:
+    descriptions = {asset["asset_id"]: _asset_description(asset) for asset in all_assets or assets}
+    rows = []
+    for asset in assets:
+        size = asset.get("size")
+        if size is None:
+            files = asset.get("files", [asset.get("path", "")])
+            size = sum(item.get("size", 0) if isinstance(item, dict) else
+                       Path(item).stat().st_size if Path(item).is_file() else 0 for item in files)
+        rows.append({"Patient": asset.get("patient_id", ""),
+                     "Type": {"nifti": "NIfTI", "dicom": "DICOM", "dicom_series": "DICOM", "wsi": "WSI"}.get(asset.get("kind"), asset.get("kind", "").upper()),
+                     "Role": asset.get("role", "image").replace("_", " ").capitalize(),
+                     "File / series": _asset_description(asset), "Size": _size_label(size),
+                     "Derived from": ", ".join(descriptions.get(parent, "Earlier source") for parent in asset.get("derived_from", [])) or "—"})
+    return rows
+
+
+def _show_assets(assets: list[dict]) -> None:
+    st.dataframe(_asset_rows(assets), hide_index=True, width="stretch")
+    with st.expander("Asset details"):
+        st.caption("Technical identities, geometry, byte hashes and provenance.")
+        st.json(assets, expanded=False)
+
+
+def _patient_mapping() -> dict:
+    import pandas as pd
+
+    st.caption("Match an original patient ID, filename or folder to the patient ID in your clinical table. Leave this empty to use stable local pseudonyms for private data.")
+    mode = st.radio("Patient mapping", ["Edit table", "Upload CSV"], horizontal=True, key="intake_mapping_mode")
+    rows = []
+    key = "intake_mapping_table"
+    if mode == "Upload CSV":
+        st.caption("CSV columns: source, patient_id. IDs are read as text, so leading zeros are kept.")
+        uploaded = st.file_uploader("Patient mapping CSV", type=["csv"], key="intake_mapping_csv")
+        if uploaded:
+            raw = uploaded.getvalue()
+            rows = read_mapping_csv(raw)
+            key += "_" + hashlib.sha256(raw).hexdigest()
+    table = st.data_editor(pd.DataFrame(rows, columns=["source", "patient_id"], dtype=str),
+                           column_config={"source": st.column_config.TextColumn("Original ID, filename or folder", required=True),
+                                          "patient_id": st.column_config.TextColumn("Patient ID in clinical table", required=True)},
+                           num_rows="dynamic", hide_index=True, width="stretch", key=key)
+    return mapping_from_rows(table.fillna("").to_dict("records"))
 
 
 def render_collections(home: Path, store: CollectionStore) -> None:
     st.subheader("Your collections")
     rows = store.list_collections()
     if rows:
-        st.dataframe(rows, hide_index=True, width="stretch")
+        st.dataframe([{"Title": row["title"], "Project": row["project"],
+                       "Patients": row["patient_count"], "Assets": row["asset_count"],
+                       "Last release": _local_time(row.get("last_release_at")),
+                       "Status": "Deletion in progress" if row["deletion_in_progress"] else
+                       "Released" if row["current_revision"] else "Ready for images"} for row in rows],
+                     hide_index=True, width="stretch")
+        st.caption(f"Release times are shown in {st.context.timezone or 'UTC'}.")
+        with st.expander("Collection details"):
+            st.json(rows, expanded=False)
     else:
         st.write("A collection holds related images, masks and derived results. Each release keeps an immutable version.")
     with st.expander("Create a collection", expanded=not rows):
@@ -264,15 +346,22 @@ def render_collections(home: Path, store: CollectionStore) -> None:
         return
     revisions = store.revisions(collection)
     revision_ids = [item["revision"] if isinstance(item, dict) else item for item in revisions]
-    st.caption(f"Current release: {current['revision']} · {len(current.get('assets', []))} assets · {len(revision_ids)} releases")
-    st.dataframe(_asset_rows(current.get("assets", [])), hide_index=True, width="stretch")
+    st.caption(f"Released {_local_time(current['created_at'])} · {len(current.get('assets', []))} assets · {len(revision_ids)} releases")
+    _show_assets(current.get("assets", []))
     with st.expander("Release history and derived assets"):
-        st.dataframe(revisions, hide_index=True, width="stretch")
+        st.dataframe([{"Released": _local_time(item.get("created_at", item.get("revoked_at"))),
+                       "Patients": len({asset["patient_id"] for asset in item.get("assets", [])}),
+                       "Assets": len(item.get("assets", [])),
+                       "Status": "Revoked" if item.get("status") == "revoked" else
+                       "Current" if item["revision"] == current["revision"] else "Previous"} for item in revisions],
+                     hide_index=True, width="stretch")
         derived = [asset for asset in current.get("assets", []) if asset.get("derived_from") or asset.get("generation")]
         if derived:
-            st.dataframe(_asset_rows(derived), hide_index=True, width="stretch")
+            st.dataframe(_asset_rows(derived, current.get("assets", [])), hide_index=True, width="stretch")
         else:
             st.caption("No derived assets have been written back yet.")
+        with st.expander("Release details"):
+            st.json(revisions, expanded=False)
     with st.expander("Delete a patient everywhere"):
         st.write("This removes the patient's source and derived assets from all collections in this store, revokes affected releases, "
                  "and clears local intake. Existing compute sessions must be closed and their caches invalidated as listed in the deletion receipt.")
@@ -389,6 +478,8 @@ def render_add_images(home: Path, store: CollectionStore) -> None:
     collection, _ = _collection_picker(store, "intake_collection")
     if not collection:
         return
+    if "next_intake_source" in st.session_state:
+        st.session_state["intake_source"] = st.session_state.pop("next_intake_source")
     source = st.radio("Choose images", ["Drop a folder", "Drop files or a ZIP", "Folder on this machine", "Try a public sample", "DICOMweb, XNAT or IDC"], key="intake_source")
     paths = []
     provenance = {}
@@ -398,12 +489,18 @@ def render_add_images(home: Path, store: CollectionStore) -> None:
         if st.button("Stage files", disabled=not files, key="stage_files"):
             try:
                 progress = st.progress(0.0, text="Saving private local intake…")
-                paths = stage_uploads(home, files, progress=lambda value, name: progress.progress(value, text=f"Saving {name}"))
+                paths = stage_uploads(home, files, max_file_bytes=st.get_option("server.maxUploadSize") * 1024 ** 2,
+                                      progress=lambda value, name: progress.progress(value, text=f"Saving {name}"))
                 st.session_state["review_paths"] = paths
                 st.success("Files staged locally. Preview them before release.")
             except Exception as exc:
                 _error(exc)
         paths = st.session_state.get("review_paths", [])
+        st.caption(f"Browser uploads: up to {st.get_option('server.maxUploadSize'):,} MB per file. For very large files, such as whole-slide images (WSI), choose Folder on this machine to avoid a browser memory copy.")
+        st.caption("ZIP contents can expand to at most 1 GB. Unpack larger archives locally and choose Folder on this machine.")
+        if st.button("Use Folder on this machine", key="intake_use_folder"):
+            st.session_state["next_intake_source"] = "Folder on this machine"
+            st.rerun()
         st.caption("Reselect the same files after an interruption to resume verified local staging. Your browser may need to resend the files.")
     elif source == "Folder on this machine":
         local = st.text_input("Image file or folder", key="intake_local", placeholder="/data/research-export")
@@ -439,16 +536,11 @@ def render_add_images(home: Path, store: CollectionStore) -> None:
             provenance = {"source_doi": st.text_input("Source DOI (optional)", key="intake_doi"),
                           "licence": st.text_input("Licence or research agreement", key="intake_licence"),
                           "source_is_public": st.checkbox("Public de-identified data; usage terms reviewed", key="intake_public")}
-        mapping_text = st.text_area("Patient mapping (optional JSON)", value="{}", key="intake_mapping",
-                                    help='Map original patient IDs, filenames or folders to the pseudonymous IDs in your Opal table. Example: {"case01.nii.gz": "P001"}. Otherwise private data gets stable local pseudonyms.')
-    mapping = {}
-    try:
-        mapping = json.loads(mapping_text)
-        if not isinstance(mapping, dict) or any(not isinstance(value, str) or not value for value in mapping.values()):
-            raise ValueError("Patient mapping must be a JSON object with nonempty patient IDs.")
-    except (ValueError, json.JSONDecodeError) as exc:
-        st.error(str(exc))
-        return
+        try:
+            mapping = _patient_mapping()
+        except ValueError as exc:
+            st.error(str(exc))
+            return
     signature = hashlib.sha256(json.dumps([collection, paths, mapping, provenance], sort_keys=True).encode()).hexdigest()
     if st.button("Preview privacy and quality", type="primary", disabled=not paths, key="intake_preview"):
         try:
@@ -464,7 +556,7 @@ def render_add_images(home: Path, store: CollectionStore) -> None:
         return
     preview = st.session_state["review_result"]
     st.subheader("Local preview")
-    st.dataframe(_asset_rows(preview.get("assets", [])), hide_index=True, width="stretch")
+    _show_assets(preview.get("assets", []))
     _show_local_slice(preview.get("assets", []))
     deid = preview.get("deidentification", {})
     st.json(deid, expanded=False)
@@ -559,13 +651,48 @@ def render_add_images(home: Path, store: CollectionStore) -> None:
                 clear_intake(home)
                 _clear_review()
                 st.session_state["last_release"] = release["revision"]
-                _flash(f"Released {release['revision']}. Open Resource to connect this collection to DataSHIELD.")
+                _flash("Your collection is released. Use these resource fields to connect it to DataSHIELD.")
                 st.session_state["next_page"] = "Resource"
                 st.session_state["reset_intake_widgets"] = True
         except Exception as exc:
             st.session_state["action_error"] = str(exc) if isinstance(exc, ValueError) else "The release could not finish. Check the store connection and retry."
     st.button("Release immutable version", type="primary", disabled=not can_prepare or not prepared,
               key="intake_release", on_click=release_action)
+
+
+def _copy_field(label: str, value: str) -> None:
+    st.markdown(f"**{label}**")
+    st.code(value, language=None, wrap_lines=True)
+    if not value:
+        st.caption("Leave empty")
+
+
+def _resource_credentials(profile: dict) -> tuple[str, str]:
+    from dsimaging_admin.collection_resource import reader_credentials
+
+    identity, secret = reader_credentials(profile)
+    values = json.loads(secret) if secret.startswith("{") else {}
+    choices = ["Access key and secret", "Temporary access keys", "Compute-node profile", "Compute-node IAM role"]
+    default = 2 if values.get("profile") else 1 if values.get("session_token") else 0 if identity else 3
+    mode = st.selectbox("DataSHIELD reader credentials", choices, index=default, key="resource_auth")
+    st.caption("Use a reader identity for the compute server. The manager's writer credentials are never copied here.")
+    if mode == "Compute-node IAM role":
+        return "", ""
+    if mode == "Compute-node profile":
+        name = st.text_input("Reader profile on the compute node", value=values.get("profile", ""), key="resource_reader_profile")
+        if not name.strip():
+            raise ValueError("Enter the reader profile available on the compute node.")
+        return "", json.dumps({"profile": name.strip()})
+    identity = st.text_input("Reader access key", value=identity, type="password", key="resource_reader_key")
+    secret = st.text_input("Reader secret access key", value=values.get("secret_access_key", secret if not values else ""),
+                           type="password", key="resource_reader_secret")
+    if mode == "Temporary access keys":
+        token = st.text_input("Reader session token", value=values.get("session_token", ""), type="password", key="resource_reader_token")
+        st.caption("Temporary keys expire. A compute-node profile or IAM role can renew credentials through the SDK.")
+        secret = json.dumps({"secret_access_key": secret, "session_token": token})
+    elif not identity or not secret:
+        raise ValueError("Enter the reader access key and secret.")
+    return identity, secret
 
 
 def render_resource(home: Path, store: CollectionStore, profile: dict) -> None:
@@ -575,50 +702,77 @@ def render_resource(home: Path, store: CollectionStore, profile: dict) -> None:
         st.info("Release a collection version before creating its resource settings.")
         return
     target = st.radio("DataSHIELD platform", ["Opal", "Armadillo"], horizontal=True, key="resource_target")
-    project = st.text_input("DataSHIELD project", value="imaging", key="resource_project")
     default_name = collection.replace("-", "_").replace(".", "_") if target == "Armadillo" else collection
-    name = st.text_input("Resource name", value=default_name, key=f"resource_name_{target}_{collection}")
-    kwargs = {"project": project, "resource_name": name}
-    if profile["backend"] == "s3":
-        kwargs["resource_endpoint"] = st.text_input("S3 endpoint reachable by the compute server",
-                                                     value=profile.get("endpoint_url", profile.get("endpoint", "")),
-                                                     key="resource_compute_endpoint", placeholder="Leave empty for AWS S3")
-        st.caption("Use the address the Opal/Rock or Armadillo node can reach. A localhost address only works when it shares this store's network namespace.")
-    if target == "Armadillo":
-        kwargs["armadillo_url"] = st.text_input("Armadillo URL", value="https://armadillo.example.org", key="resource_armadillo")
-        kwargs["credentials_ref"] = st.text_input("Protected credential reference", value="imaging-reader", key="resource_creds_ref")
+    with st.expander("Resource destination and reader credentials", expanded=False):
+        project = st.text_input("DataSHIELD project", value="imaging", key="resource_project")
+        name = st.text_input("Resource name", value=default_name, key=f"resource_name_{target}_{collection}")
+        kwargs = {"project": project, "resource_name": name}
+        if profile["backend"] == "s3":
+            kwargs["resource_endpoint"] = st.text_input("S3 endpoint reachable by the compute server",
+                value=profile.get("endpoint_url", profile.get("endpoint", "")),
+                key="resource_compute_endpoint", placeholder="Leave empty for AWS S3")
+            st.caption("Use the address the compute server can reach. Localhost works only when it shares this store's network namespace.")
+            try:
+                kwargs["identity"], kwargs["secret"] = _resource_credentials(profile)
+            except ValueError as exc:
+                st.error(str(exc))
+                return
+        if target == "Armadillo":
+            kwargs["armadillo_url"] = st.text_input("Armadillo URL", value="https://armadillo.example.org", key="resource_armadillo")
     try:
         plan = store.resource_settings(collection, target=target.lower(), **kwargs)
     except Exception as exc:
         _error(exc, profile)
         return
-    st.write("Use these exact settings in the resource form on a compute server with dsImaging installed.")
-    st.json(plan["resource"])
-    for note in plan.get("reader_notes", []):
-        st.info(note)
-    st.caption(plan.get("credential_location", "Store reader credentials in the DataSHIELD resource; never in analyst code."))
-    with st.expander("Complete settings and registration commands"):
-        st.json(plan)
+    st.write(f"Copy these fields into {target}'s resource form on a prepared dsImaging 0.7.0 server.")
+    fields = plan["resource"] if target == "Opal" else plan["armadillo"]
+    left, right = st.columns(2)
+    with left:
+        _copy_field("Project", fields["project"])
+    with right:
+        _copy_field("Name", fields["name"])
+    _copy_field("URL", fields["url"])
+    if target == "Armadillo":
+        _copy_field("Format", fields["format"])
+    reveal = not fields["secret"] or st.checkbox("Show reader credentials for copying", key="resource_show_credentials")
+    if reveal:
+        left, right = st.columns(2)
+        with left:
+            _copy_field("Identity", fields["identity"])
+        with right:
+            _copy_field("Secret", fields["secret"])
+    else:
+        st.caption("Identity and Secret are hidden. The download and registration use the configured reader credentials.")
+    for note in plan["reader_notes"]:
+        st.caption(note)
+    if target == "Armadillo":
+        st.download_button("Download collection descriptor", json.dumps(plan["descriptor"], indent=2),
+                           file_name=plan["armadillo"]["descriptor_filename"], mime="application/json", key="resource_descriptor_download", on_click="ignore")
+        with st.expander("Collection URL and reader credentials inside the descriptor"):
+            _copy_field("Collection URL", plan["resource"]["url"])
+            if not plan["resource"]["secret"] or st.checkbox("Show descriptor credentials for copying", key="resource_show_descriptor_credentials"):
+                _copy_field("Identity", plan["resource"]["identity"])
+                _copy_field("Secret", plan["resource"]["secret"])
+    st.caption(plan["credential_location"])
     st.download_button("Download resource settings", json.dumps(plan, indent=2), file_name=f"{collection}-{target.lower()}-resource.json",
-                       mime="application/json", key="resource_download")
+                       mime="application/json", key="resource_download", on_click="ignore")
+    with st.expander("Complete settings and registration commands"):
+        # The complete private download contains the same credentials as registration.
+        st.code("\n".join(plan["commands"]), language="r", wrap_lines=True)
+        safe_plan = json.loads(json.dumps(plan))
+        for section in ("resource", "descriptor"):
+            if safe_plan.get(section, {}).get("secret"):
+                safe_plan[section]["identity"] = "[hidden]"
+                safe_plan[section]["secret"] = "[hidden]"
+        st.json(safe_plan, expanded=False)
     if target == "Opal":
         with st.expander("Register with my Opal account"):
-            st.caption("Your token is used for this request only. The existing project must allow you to create resources. Existing resources are preserved.")
+            st.caption("Use your personal access token. The project must allow you to create resources. Existing resources are preserved.")
             endpoint = st.text_input("Opal URL", placeholder="https://opal.example.org", key="opal_url")
             token = st.text_input("My Opal personal access token", type="password", key="opal_token")
-            identity, secret = "", ""
-            if plan.get("credentials_required"):
-                reader = profile.get("reader", {})
-                identity = profile.get("read_access_key", profile.get("reader_access_key", reader.get("access_key", "")))
-                secret = profile.get("read_secret_key", profile.get("reader_secret_key", reader.get("secret_key", "")))
-                if identity and secret:
-                    st.caption("The managed store's dedicated reader identity will be sent securely to the Opal resource.")
-                else:
-                    identity = st.text_input("Read-only S3 access key", type="password", key="opal_reader_key")
-                    secret = st.text_input("Read-only S3 secret key", type="password", key="opal_reader_secret")
             if st.button("Register resource in Opal", type="primary", disabled=not endpoint or not token, key="opal_register"):
                 try:
-                    result = register_opal(base_url=endpoint, token=token, resource=plan["resource"], identity=identity, secret=secret)
+                    result = register_opal(base_url=endpoint, token=token, resource=plan["resource"])
                     audit(home, "resource-registered", collection_id=collection, target="opal")
                     _flash(f"Registered {result['project']}.{result['name']} in Opal.")
                     st.session_state["reset_opal_widgets"] = True
@@ -706,8 +860,13 @@ def render_settings(home: Path, store: CollectionStore, profile: dict) -> None:
 
 
 def run_app() -> None:
-    st.set_page_config(page_title="dsimaging", page_icon="◈", layout="wide")
-    st.title("dsimaging")
+    st.set_page_config(page_title="dsImaging manager", page_icon="◈", layout="wide")
+    st.set_option("client.toolbarMode", "viewer")
+    # Viewer mode removes developer actions; hide the remaining viewer menu too.
+    st.html('<style>[data-testid="stToolbar"], [data-testid="stMainMenu"] {display: none;} '
+            '[data-testid="stCode"] > div {opacity: 1;} '
+            '[data-testid="stCodeCopyButton"] {transform: none;}</style>')
+    st.title("dsImaging manager")
     st.caption("Images ready for DataSHIELD · data manager workspace")
     if st.session_state.pop("reset_intake_widgets", False):
         for key in list(st.session_state):
@@ -727,6 +886,12 @@ def run_app() -> None:
     if not profile:
         render_connection(home)
         return
+    scope = hashlib.sha256(json.dumps(profile, sort_keys=True).encode()).hexdigest()
+    if st.session_state.get("_resource_scope") != scope:
+        for key in list(st.session_state):
+            if key.startswith(("resource_", "opal_")):
+                del st.session_state[key]
+        st.session_state["_resource_scope"] = scope
     st.sidebar.caption(_store_label(profile))
     page = st.sidebar.radio("Workspace", PAGES, key="page")
     st.sidebar.caption("Credentials stay with the manager and DataSHIELD resource. Analysts use the resource name.")

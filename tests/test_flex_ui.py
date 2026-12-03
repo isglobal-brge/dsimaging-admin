@@ -13,11 +13,13 @@ import zipfile
 import nibabel as nib
 import numpy as np
 import requests
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from dsimaging_admin.collection import CollectionStore
 from dsimaging_admin.manager import (
     audit, clear_intake, load_profile, pseudonym_secret, register_opal, save_profile, stage_uploads,
+    mapping_from_rows, read_mapping_csv,
 )
 
 
@@ -31,6 +33,14 @@ class Uploaded(io.BytesIO):
 
 
 class ManagerTests(unittest.TestCase):
+    def test_csv_mapping_preserves_ids_and_rejects_ambiguous_or_incomplete_rows(self):
+        rows = read_mapping_csv(b'\xef\xbb\xbfsource,patient_id\n"scan,one.nii.gz",0012\n')
+        self.assertEqual(mapping_from_rows(rows), {"scan,one.nii.gz": "0012"})
+        for invalid in (b"source,patient_id\na,1\na,2\n", b"source,patient_id\na,\n",
+                        b"source,patient_id\na,1,extra\n", b"source,patient\na,1\n", b"source,patient_id\na, 1\n"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                read_mapping_csv(invalid)
+
     def test_profile_and_stable_pseudonym_secret_are_private(self):
         with tempfile.TemporaryDirectory() as home:
             config = {"backend": "s3", "bucket": "research", "access_key": "writer", "secret_key": "private-secret"}
@@ -72,7 +82,7 @@ class ManagerTests(unittest.TestCase):
         session.cookies.set("XSRF-TOKEN", "csrf")
         session.get.side_effect = [Mock(status_code=200), Mock(status_code=404)]
         session.post.return_value = Mock(status_code=201)
-        resource = {"project": "research", "name": "images-r1", "url": "imaging+dataset://research"}
+        resource = {"project": "research", "name": "images-r1", "url": "imaging+collection://research?manifest=%2Fsite%2Fcollection.json"}
         result = register_opal(base_url="https://opal.example.test", token="manager-token", resource=resource,
                                identity="reader", secret="reader-secret", session=session)
         self.assertTrue(result["registered"])
@@ -104,8 +114,22 @@ class FlexUIAcceptance(unittest.TestCase):
         self.environment = patch.dict(os.environ, {"DSIMAGING_HOME": str(self.home)})
         self.environment.start()
         self.app = AppTest.from_file(str(APP), default_timeout=15).run()
+        self.original_run = self.app._run
+        self.editor_patch = patch.object(self.app, "_run", side_effect=self.run_with_editors)
+        self.editor_patch.start()
+
+    def run_with_editors(self, widget_state=None, timeout=None):
+        # AppTest 1.51 has no editor interaction API and omits editor state on
+        # reruns. Send the actual widget protocol that a browser preserves.
+        if widget_state is not None:
+            for frame in self.app.dataframe:
+                if frame.proto.id:
+                    widget_state.widgets.add(id=frame.proto.id,
+                        string_value=json.dumps(self.app.session_state[frame.proto.id]))
+        return self.original_run(widget_state, timeout)
 
     def tearDown(self):
+        self.editor_patch.stop()
         self.environment.stop()
         self.temp.cleanup()
 
@@ -126,7 +150,8 @@ class FlexUIAcceptance(unittest.TestCase):
         self.app.radio(key="intake_source").set_value("Folder on this machine").run()
         self.app.text_input(key="intake_local").set_value(str(self.source))
         self.app.text_input(key="intake_licence").set_value("Institution research permission")
-        self.app.text_area(key="intake_mapping").set_value('{"case001.nii.gz": "P001"}')
+        self.app.session_state["intake_mapping_table"] = {
+            "edited_rows": {}, "added_rows": [{"source": "case001.nii.gz", "patient_id": "P001"}], "deleted_rows": []}
         self.app.run()
         self.app.button(key="intake_preview").click().run()
         self.assert_clean()
@@ -164,6 +189,109 @@ class FlexUIAcceptance(unittest.TestCase):
         self.assertFalse(store.current("demo")["assets"])
         self.assertTrue(self.source.exists())
         self.assertTrue(self.app.session_state["deletion_receipt"][0]["compute_cache_coordination_required"])
+
+    def test_csv_upload_preview_and_readable_tables(self):
+        self.create_collection()
+        self.app.radio(key="page").set_value("Add images").run()
+        self.app.button(key="intake_use_folder").click().run()
+        self.assertEqual(self.app.radio(key="intake_source").value, "Folder on this machine")
+        self.app.text_input(key="intake_local").set_value(str(self.source))
+        self.app.text_input(key="intake_licence").set_value("Reviewed institution source")
+        self.app.radio(key="intake_mapping_mode").set_value("Upload CSV")
+        uploader = st.file_uploader
+        def upload(*args, **kwargs):
+            return Uploaded("patients.csv", b"source,patient_id\ncase001.nii.gz,0012\n") if kwargs.get("key") == "intake_mapping_csv" else uploader(*args, **kwargs)
+        with patch("streamlit.file_uploader", side_effect=upload):
+            self.app.run()
+            self.app.button(key="intake_preview").click().run()
+            self.prepare()
+            self.assertEqual(self.app.session_state["review_prepared"][0]["patient_id"], "0012")
+            self.app.button(key="intake_release").click().run()
+        self.assert_clean()
+        self.app.radio(key="page").set_value("Collections").run()
+        self.assertEqual(list(self.app.dataframe[0].value.columns), ["Title", "Project", "Patients", "Assets", "Last release", "Status"])
+        self.assertEqual(list(self.app.dataframe[1].value.columns), ["Patient", "Type", "Role", "File / series", "Size", "Derived from"])
+        self.assertEqual(self.app.dataframe[0].value.iloc[0]["Status"], "Released")
+        self.assertRegex(self.app.dataframe[1].value.iloc[0]["Size"], r"^[0-9.,]+ (B|KB|MB|GB|TB)$")
+
+    def test_resource_fields_downloads_and_opal_registration_agree(self):
+        self.create_collection()
+        self.preview()
+        self.prepare()
+        downloads = {}
+        download = st.download_button
+        def capture(label, data, **kwargs):
+            downloads[kwargs["key"]] = json.loads(data)
+            return download(label, data, **kwargs)
+        with patch("streamlit.download_button", side_effect=capture):
+            self.app.button(key="intake_release").click().run()
+            self.assert_clean()
+            opal = downloads["resource_download"]
+            self.assertIn(opal["resource"]["url"], [element.value for element in self.app.code])
+            self.app.text_input(key="opal_url").set_value("https://opal.example.test")
+            self.app.text_input(key="opal_token").set_value("my-personal-token").run()
+            with patch("dsimaging_admin.manager.register_opal", return_value={"registered": True, "project": "imaging", "name": "demo"}) as register:
+                self.app.button(key="opal_register").click().run()
+            self.assertEqual(register.call_args.kwargs["resource"], opal["resource"])
+            self.assertEqual(self.app.text_input(key="opal_token").value, "")
+            self.app.radio(key="resource_target").set_value("Armadillo").run()
+            self.assert_clean()
+            armadillo = downloads["resource_download"]
+            self.assertEqual(armadillo["descriptor"], downloads["resource_descriptor_download"])
+            self.assertEqual(armadillo["resource"], opal["resource"])
+            self.assertIn(armadillo["armadillo"]["url"], [element.value for element in self.app.code])
+            self.assertNotIn("registry", json.dumps(armadillo))
+
+    def test_s3_reader_modes_share_the_download_and_registration_fields(self):
+        import boto3
+        from moto import mock_aws
+
+        downloads = {}
+        download = st.download_button
+        def capture(label, data, **kwargs):
+            downloads[kwargs["key"]] = json.loads(data)
+            return download(label, data, **kwargs)
+        with mock_aws(), patch("streamlit.download_button", side_effect=capture):
+            boto3.client("s3", region_name="us-east-1").create_bucket(Bucket="ui-research")
+            profile = {"backend": "s3", "bucket": "ui-research", "region": "us-east-1",
+                       "access_key": "manager-writer", "secret_key": "manager-private",
+                       "read_access_key": "dedicated-reader", "read_secret_key": "reader-private",
+                       "state_dir": str(self.home / "transfers")}
+            store = CollectionStore(profile)
+            store.create_collection("demo")
+            store.finalize("demo", [{"path": str(self.source), "patient_id": "P001", "asset_id": "scan"}], "one")
+            save_profile(self.home, profile)
+            self.app.run()
+            self.app.radio(key="page").set_value("Resource").run()
+            self.assert_clean()
+            resource = downloads["resource_download"]["resource"]
+            self.assertEqual(resource["identity"], "dedicated-reader")
+            self.assertEqual(resource["secret"], "reader-private")
+            self.assertNotIn("manager-private", json.dumps(downloads))
+            self.assertNotIn("reader-private", str([item.value for item in self.app.code]))
+            self.app.checkbox(key="resource_show_credentials").check().run()
+            self.assertIn("reader-private", [item.value for item in self.app.code])
+            self.app.selectbox(key="resource_auth").set_value("Temporary access keys").run()
+            self.app.text_input(key="resource_reader_token").set_value("temporary-reader-token").run()
+            self.assert_clean()
+            temporary = downloads["resource_download"]["resource"]
+            self.assertEqual(json.loads(temporary["secret"]), {"secret_access_key": "reader-private", "session_token": "temporary-reader-token"})
+            self.app.text_input(key="opal_url").set_value("https://opal.example.test")
+            self.app.text_input(key="opal_token").set_value("personal-token").run()
+            with patch("dsimaging_admin.manager.register_opal", return_value={"registered": True, "project": "imaging", "name": "demo"}) as register:
+                self.app.button(key="opal_register").click().run()
+            self.assertEqual(register.call_args.kwargs["resource"], temporary)
+            self.app.selectbox(key="resource_auth").set_value("Compute-node profile").run()
+            self.app.text_input(key="resource_reader_profile").set_value("renewing-reader").run()
+            self.assert_clean()
+            resource = downloads["resource_download"]["resource"]
+            self.assertEqual(resource["identity"], "")
+            self.assertEqual(json.loads(resource["secret"]), {"profile": "renewing-reader"})
+            self.app.radio(key="resource_target").set_value("Armadillo").run()
+            self.assertEqual(downloads["resource_descriptor_download"]["secret"], resource["secret"])
+            self.app.selectbox(key="resource_auth").set_value("Compute-node IAM role").run()
+            self.assert_clean()
+            self.assertEqual(downloads["resource_descriptor_download"]["secret"], "")
 
     def test_source_change_after_review_requires_fresh_preview(self):
         self.create_collection()

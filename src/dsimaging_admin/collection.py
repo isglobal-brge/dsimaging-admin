@@ -20,7 +20,6 @@ import socket
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import quote, urlencode
 
 import yaml
 from filelock import FileLock
@@ -157,6 +156,7 @@ class CollectionStore:
             pointer, _ = self._read_state(key.rsplit("/", 1)[0] + "/current.json")
             revision = self.current(value["collection_id"]) if pointer and not pointer.get("revocation_in_progress") else None
             value.update(current_revision=pointer.get("revision") if pointer else None,
+                         last_release_at=revision["created_at"] if revision else None,
                          asset_count=len(revision["assets"]) if revision else 0,
                          patient_count=len({a["patient_id"] for a in revision["assets"]}) if revision else 0,
                          deletion_in_progress=bool(pointer and pointer.get("revocation_in_progress")))
@@ -531,68 +531,18 @@ class CollectionStore:
         if target not in ("opal", "armadillo"):
             raise ValueError("target must be opal or armadillo")
         revision = self.current(collection_id)
-        if revision is None or not revision.get("manifest_uri"):
-            raise ValueError("Release a collection with source images before creating a resource")
+        if revision is None or not revision.get("collection_uri"):
+            raise ValueError("Release a collection before creating a resource")
         default_project = revision["project"].replace("-", "_").replace(".", "_") if target == "armadillo" else revision["project"]
         default_name = collection_id.replace("-", "_").replace(".", "_") if target == "armadillo" else collection_id
         project = _identifier(kwargs.get("project") or default_project, "project")
         resource_name = _identifier(kwargs.get("resource_name") or default_name, "resource_name")
-        registry_based = self.backend.kind == "filesystem" or target == "armadillo"
-        resource_id = revision["reader_projection"]["resource_id"] if registry_based else revision["revision"]
-        manifest_uri = revision["reader_projection"]["resource_manifest_uri"] if registry_based else revision["manifest_uri"]
-        entry = {"enabled": True, "backend": "file" if self.backend.kind == "filesystem" else "s3",
-                 "manifest_uri": manifest_uri}
-        url, commands, notes = "imaging+dataset://" + resource_id, [], []
-        if self.backend.kind == "s3":
-            requested_endpoint = kwargs.get("resource_endpoint", self.backend.endpoint)
-            native_aws = not requested_endpoint
-            endpoint = requested_endpoint or "https://s3.amazonaws.com"
-            match = re.fullmatch(r"https?://[A-Za-z0-9][A-Za-z0-9.-]*(?::([0-9]{1,5}))?", endpoint) if endpoint else None
-            if endpoint and (not match or len(endpoint.encode()) > 512 or match.group(1) and not 1 <= int(match.group(1)) <= 65535):
-                raise ValueError("resource_endpoint must be an HTTP(S) host with optional port and no credentials, path or query")
-            resource_region = kwargs.get("resource_region", self.config.get("resource_region", self.backend.region if native_aws else "")) or ""
-            if not isinstance(resource_region, str) or len(resource_region.encode()) > 64 or resource_region and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", resource_region):
-                raise ValueError("resource_region must contain only letters, digits and dashes")
-            prefix = self.backend.full_key(self._base(collection_id) + "/revisions/" + revision["revision"])
-            url += "?" + urlencode({"endpoint": endpoint, "bucket": self.backend.bucket,
-                                    "prefix": prefix, "region": resource_region})
-            entry.update(endpoint=endpoint, region=resource_region,
-                         credentials_ref=kwargs.get("credentials_ref", "imaging_reader"))
-            notes.append("The compute profile needs Arrow and aws.s3 >= 0.3.22; older aws.s3 signing is incompatible with the bundled S3 service.")
-            if native_aws:
-                notes.append("Native AWS handoff uses the standard commercial AWS S3 base endpoint and configured region. Other AWS partitions and temporary role credentials require separate reader qualification; the current resource reader carries static identity/secret only.")
-            else:
-                host = endpoint.split("://", 1)[1].split(":", 1)[0].lower()
-                if (not resource_region and "." in host and not host.endswith(".local")
-                        and host != "s3.amazonaws.com" and not re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", host)):
-                    notes.append("The current dsImaging reader resets an empty region for dotted institution hostnames and may prefix us-east-1 to this endpoint. Qualify a compute-local DNS/proxy route with valid TLS or apply the proposed reader fix before registration.")
-        else:
-            notes.append("Current dsImaging requires the generated registry.yaml on the compute node and its dsimaging.registry_path option. Mount the store at the same absolute path.")
-            commands.append("# Compute profile startup: options(dsimaging.registry_path = " + json.dumps(self.backend.uri("registry.yaml")) + ")")
-        resource = {"project": project, "name": resource_name, "url": url}
-        if target == "opal":
-            credentials = ', identity = Sys.getenv("DSIMAGING_RESOURCE_ACCESS_KEY"), secret = Sys.getenv("DSIMAGING_RESOURCE_SECRET_KEY")' if self.backend.kind == "s3" else ""
-            commands.append("opalr::opal.resource_create(opal, project = " + json.dumps(project) + ", name = " +
-                            json.dumps(resource_name) + ", url = " + json.dumps(url) + credentials + ")")
-        else:
-            if not re.fullmatch(r"[A-Za-z0-9_]+", project) or not re.fullmatch(r"[A-Za-z0-9_]+", resource_name):
-                raise ValueError("Armadillo project and resource_name require letters, digits or underscores")
-            armadillo_url = kwargs.get("armadillo_url", "https://armadillo.example.org").rstrip("/")
-            marker_name = resource_name + "_marker"
-            marker_url = armadillo_url + f"/storage/projects/{project}/objects/" + quote(f"markers/{marker_name}.parquet", safe="")
-            resource.update(url=marker_url, format="dsimaging-dataset:" + resource_id, folder="resources")
-            commands.extend([
-                'marker <- data.frame(selector = TRUE)',
-                'MolgenisArmadillo::armadillo.upload_table(project = ' + json.dumps(project) + ', folder = "markers", table = marker, name = ' + json.dumps(marker_name) + ')',
-                'images <- resourcer::newResource(name = ' + json.dumps(resource_id) + ', url = ' + json.dumps(marker_url) + ', format = ' + json.dumps(resource["format"]) + ')',
-                'MolgenisArmadillo::armadillo.upload_resource(project = ' + json.dumps(project) + ', folder = "resources", resource = images, name = ' + json.dumps(resource_name) + ')'])
-            notes.append("Current Armadillo resolver uses the registry fragment on its compute profile; its JWT is not an S3 credential.")
-        notes.append("The resource is pinned to this immutable revision. Release a new resource or update its settings when changing the admitted cohort.")
-        return {"target": target, "registered": False, "collection_id": collection_id, "revision": revision["revision"],
-                "resource": resource, "manifest_uri": manifest_uri, "registry": {"schema_version": 1, resource_id: entry},
-                "credential_location": "Only the Opal/Armadillo resource or protected compute-node configuration; never analyst code.",
-                "credentials_required": self.backend.kind == "s3", "reader_notes": notes, "commands": commands,
-                "registry_path": self.backend.uri("registry.yaml") if self.backend.kind == "filesystem" else None}
+        from .collection_resource import build_collection_resource_plan
+
+        return build_collection_resource_plan(
+            revision=revision, manifest_sha256=_digest(revision), config=self.config,
+            backend=self.backend, target=target, project=project, name=resource_name,
+            **{key: value for key, value in kwargs.items() if key not in {"project", "resource_name"}})
 
     def repair(self, collection_id: str | None = None) -> dict:
         """Verify live/historical catalogs and bytes; report pending jobs safely.

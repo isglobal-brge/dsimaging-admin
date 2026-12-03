@@ -21,11 +21,11 @@ collections/<collection>/current.json              atomic mutable pointer
 collections/<collection>/revisions/<revision>/
   collection.json                                 authoritative relational manifest
   data/<asset>/<relative-file>                     immutable source/derived bytes
-  metadata/samples.csv|parquet                     current-reader projection
+  metadata/samples.csv|parquet                     schema-1 compatibility projection
   metadata/sample_manifests.csv|parquet
   indexes/content_hash_index.csv|parquet
-  manifest.yaml                                   current-reader S3 resource view
-  resource.yaml                                   revision-qualified registry view
+  manifest.yaml                                   schema-1 S3 resource view
+  resource.yaml                                   schema-1 registry view
 collections/<collection>/releases/<revision>.json  manifest hash receipt
 collections/<collection>/jobs/<idempotency-hash>.json
 collections/<collection>/writers/<invocation>.json
@@ -34,7 +34,7 @@ collections/<collection>/imports/<import-hash>.json
 collections/<collection>/deletions/{patients,jobs,receipts}/<token>.json
 collections/<collection>/revoked/<revision>.json
 audit/<random-event>.json
-registry.yaml                                     generated filesystem reader config
+registry.yaml                                     schema-1 compatibility config (unused by 0.7 collections)
 ```
 
 `collection.json` inside a revision has `contract: "dsimaging-collection"` and
@@ -201,7 +201,7 @@ registered caches. It **always** sets
 `external_backups_coordination_required: true`. Current dsImaging cannot drain
 active sessions, erase in-memory data, enumerate unregistered caches or contact
 backup systems through this store API. Complete erasure must not be certified
-until those owners acknowledge it. The proposed reader integration is in
+until those owners acknowledge it. The dsImaging 0.7.0 resource setup and remaining coordination limits are in
 [reader changes](reader-changes.md). A revoked manifest prevents re-admission and
 later result acceptance; it does not make an already running process forget
 bytes immediately.

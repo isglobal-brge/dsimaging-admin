@@ -66,10 +66,20 @@ def finalize(ctx, collection_id, assets, idempotency_key, expected_revision):
 @main.command('resource')
 @click.argument('collection_id')
 @click.option('--target', type=click.Choice(['opal', 'armadillo']), default='opal')
+@click.option('--project', default=None, help='DataSHIELD project')
+@click.option('--resource-name', default=None)
+@click.option('--resource-endpoint', default=None, help='S3 endpoint reachable from compute; empty uses AWS endpoint rules')
+@click.option('--armadillo-url', default='https://armadillo.example.org')
+@click.option('--identity', default=None, envvar='DSIMAGING_RESOURCE_ACCESS_KEY', help='Dedicated reader identity; prefer the environment variable')
+@click.option('--secret', default=None, envvar='DSIMAGING_RESOURCE_SECRET_KEY', help='Reader secret or credential JSON; prefer the environment variable')
 @click.pass_context
-def resource(ctx, collection_id, target):
-    """Get exact resource fields; credentials remain on the manager/compute side."""
-    emit(store(ctx).resource_settings(collection_id, target=target))
+def resource(ctx, collection_id, target, **kwargs):
+    """Print private dsImaging 0.7.0 resource settings, including reader credentials.
+
+    Protect redirected output (for example with umask 077). Never share it with analysts.
+    """
+    emit(store(ctx).resource_settings(collection_id, target=target,
+                                    **{key: value for key, value in kwargs.items() if value is not None}))
 
 
 @main.command()

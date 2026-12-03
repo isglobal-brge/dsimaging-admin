@@ -2,6 +2,20 @@
 
 ## 0.4.0 — unpublished store-flex branch
 
+- Resource fields, private downloads, CLI settings and direct Opal registration
+  now use dsImaging 0.7.0's pinned `imaging+collection` contract. Armadillo gets a
+  ready-to-upload protected descriptor and its rawfile Resource fields. No
+  registry mounting, conversion or reader option is required for collections.
+  Reader access keys, temporary tokens, compute-node profiles and IAM roles are
+  supported; manager writer credentials are never reused automatically.
+- The dsImaging manager uses viewer mode, readable collection/asset tables,
+  browser-local release times, technical-detail expanders, and editable or CSV
+  patient mapping. Browser uploads default to 1024 MB per file and point large
+  images to Folder on this machine. The first-run wizard is unchanged.
+- Migration: collection settings downloads may now contain dedicated reader
+  credentials. Treat them as private administration files. Regenerate resources
+  from the Resource screen after upgrading; existing releases need no rewrite.
+
 - One installed package provides the `dsimaging` wizard, filesystem collections,
   institution S3 and a pinned, hash-verified bundled Versity S3 Gateway. The UI
   is included in the default install. Explicit finalize and repair jobs require

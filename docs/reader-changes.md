@@ -1,137 +1,116 @@
-# dsImaging reader integration proposal
+# DataSHIELD resources with dsImaging 0.7.0
 
-No dsImaging code was edited in this job. The current reader's resource scope,
-privacy admission and exact-byte checks remain the acceptance boundary. The
-manager emits both the new collection contract and a schema-1 projection that
-the existing reader accepts.
+The administrator creates the store, reviews and releases collections, then
+connects each collection as a DataSHIELD resource on a prepared compute profile.
+The manager emits the exact fields consumed by dsImaging 0.7.0. No conversion,
+registry mount, registry option, study roster or operation registration is needed.
 
-## Working compatibility path
+## Opal
 
-Each revision contains its own data/catalogs/manifest root. The current R scope
-validator requires every manifest-declared URI inside the manifest's directory,
-so pointers to sibling/shared blob directories cannot substitute for this
-layout. Filesystem catalogs use CSV (no Arrow dependency); S3 catalogs use
-Parquet. Metadata provides `sample_id`, `patient_id`, `case_id`, `series_id`,
-`source_kind` and `n_files`. Sample and hash-index rows cover precisely the same
-source-asset roster. Multiple series may share the same patient privacy unit.
+Open **Resource**, choose **Opal**, and set the project and resource name under
+**Resource destination and reader credentials**. Copy **Project**, **Name**,
+**URL**, **Identity** and **Secret** into the resource form, or use **Register
+with my Opal account**. The project must already exist and your account must
+have permission to create resources. Existing resources are preserved.
 
-`files_json` supplies exact per-file hashes, sizes and real S3 versions. For
-DICOM series, the old reader's group hash is SHA-256 of UTF-8 lines sorted by
-relative path: `path<TAB>decimal-size<TAB>sha256<LF>`. `primary_uri` is empty for
-a series and the safe relative path for a single-file asset. ETags never stand
-in for SHA-256. Paths are immutable under the writer and computation accounts
-need only read/version-read/list access.
+The URL has this form (query values are URL-encoded):
 
-Direct Opal S3 resource URLs are
-`imaging+dataset://<revision>?endpoint=...&bucket=...&prefix=<revision-root>&region=...`.
-Credentials occupy the resource identity/secret fields. The URL pins a revision;
-it does not follow current automatically. The schema-1 `manifest.yaml`
-`dataset_id` is the revision ID: the existing R resolver requires it to equal
-the final prefix segment. The relational manifest retains the collection ID.
-`resource_endpoint` can override the manager's endpoint with a compute-reachable
-HTTP(S) host/port; creating the handoff does not contact that host or send keys.
-The R handoff defaults `region` to empty for a custom endpoint because current
-`aws.s3` prefixes nonempty regions onto its hostname. Boto signing still uses
-the configured region. Native AWS handoffs explicitly use
-`https://s3.amazonaws.com` and the configured region (for example `eu-west-1`);
-the current reader turns an empty endpoint into an invalid hostname instead of
-using the SDK default. Offline checks of `aws.s3`'s URL constructor verified
-`s3.amazonaws.com` for `us-east-1` and `s3-eu-west-1.amazonaws.com` for
-`eu-west-1`, with no AWS requests. An explicit `resource_region` override remains
-available for site-specific R configurations.
+```text
+imaging+collection://<collection>?manifest=<absolute-path-or-s3-uri>/collection.json&revision=<release>&sha256=<manifest-hash>
+```
 
-These are standard commercial AWS handoff settings, not live AWS qualification.
-China/GovCloud partitions, FIPS/access-point endpoints and temporary role
-credentials need separate reader work/qualification. The Python writer uses
-the normal SDK credential chain, profiles and optional session tokens; the
-current DataSHIELD resource reader passes only static identity/secret fields
-and does not propagate an STS session token. Do not copy temporary credentials
-into a resource and claim automatic role renewal.
+S3 adds its nonsecret connection fields. Each URL pins the immutable relational
+manifest and its SHA-256; it never follows `current.json`. Updating the admitted
+cohort means changing the resource to a newly released version. Existing
+collection releases require no rewrite when upgrading the manager.
 
-There is a further current-reader limitation for generic institution FQDNs:
-dsImaging's `.auto_region` treats explicit empty region as unspecified and
-returns `us-east-1` for most dotted hostnames. IP, localhost, single-label and
-`.local` endpoints avoid that behavior and were used for the real local S3
-admission. Merely emitting `region=` therefore does not prove that an arbitrary
-institution FQDN works with the unchanged reader. The proposed reader change
-must preserve an explicit empty region and separate signing region from
-endpoint construction. A site-local DNS/proxy route with correctly configured
-TLS can be qualified in the meantime; do not disable certificate checks or
-claim this was tested against an institutional host.
-The prepared S3 compute flavour must supply **`aws.s3 >= 0.3.22`**, along with
-Arrow. Qualification found that 0.3.21 omitted a signed
-`x-amz-content-sha256` header that the bundled S3 service requires; this is an
-upstream client issue, not permission to weaken server request authentication.
-See the [upstream signing issue](https://github.com/cloudyr/aws.s3/issues/362)
-and the [CRAN release](https://cran.r-project.org/package=aws.s3). The job report
-records the actual task-local R dependency and admission result.
+**Download resource settings** and `dsimaging resource` contain the same URL,
+identity and secret as the displayed fields and direct Opal registration. They
+are private administration files and can include dedicated reader credentials.
+Do not share them with analysts, commit them, or put them in public storage.
+For CLI output, use `umask 077` before redirecting it to a file. An administrator
+who is already logged into Opal can also use the printed R registration command:
 
-Current filesystem resources resolve a dataset ID through the node registry.
-To pin several revisions simultaneously, `resource.yaml` uses a
-revision-qualified dataset ID and the generated `registry.yaml` retains each
-nonrevoked release's entry. The filesystem resource is
-`imaging+dataset://<collection>.<revision>`. Its node must mount the store at the
-same absolute path and set `dsimaging.registry_path` to the generated registry.
-Armadillo's resource format similarly names the revision-qualified registry
-entry; its injected JWT is not used as an S3 credential. The manager returns the
-exact marker/registry/resource commands, without credentials.
+```r
+settings <- jsonlite::fromJSON("lung-study-opal-resource.json", simplifyVector = FALSE)
+opalr::opal.resource_create(opal, project = settings$resource$project,
+  name = settings$resource$name, url = settings$resource$url,
+  identity = settings$resource$identity, secret = settings$resource$secret)
+```
 
-This registry configuration is a current-reader limitation: the desired
-administrator workload is only the store and resource. It is not described as
-already solved by asking administrators to maintain another study registry.
-Prepared compute profiles can mount/configure the single generated store
-registry once, while the tool maintains all collection/revision entries.
+`dsImaging::imaging_collection_resource(settings)` is an equivalent administrator
+helper, useful for integrations; it is not a required conversion step.
 
-The compatibility `images` roster projects reviewed source image assets.
-Additional masks, RT references and partial-roster derived assets remain in the
-relational manifest with their full lineage; `reader_projection` explicitly
-lists those not projected. They are not dropped from storage. Existing R
-snapshot admission expects one record per admitted sample for each projected
-asset root, so pretending sparse longitudinal masks/derivations are a complete
-root would be incorrect. The relational reader work below removes that gap.
-Multi-file non-DICOM bundles such as MIRAX remain `file_bundle` assets, never
-mislabelled as DICOM. Current-reader projection also inherits its 1 MiB
-`files_json` record bound; very large series need a bounded relational reader
-instead of weakening that admission limit.
+## Storage and credentials
 
-## Proposed reader changes, after plug-and-play
+Filesystem resources have empty identity and secret. The compute account must
+read the data at the same absolute path named in the resource, typically through
+a read-only shared mount. This is a data mount, with no extra reader configuration.
 
-1. Add a versioned `imaging+collection` resource form with a manifest location
-   and optional explicit revision/current selector. Keep S3 credentials in the
-   resource. Permit an administrator-selected filesystem manifest location in
-   the resource itself, validated against profile-level allowed roots. The
-   analyst receives only the resource name; no path/key is an analyst argument.
-   This removes the per-collection registry dependency without weakening scope.
-2. Resolve `current.json` once during admission, validate its manifest SHA-256,
-   freeze the explicit revision and validate all case/series/asset relations,
-   byte identities, source and geometry/reference provenance. Reject unknown
-   major contract versions. A new release does not mutate an admitted snapshot.
-3. Keep the **complete patient roster** as the privacy unit while allowing
-   several cases/series/ROI/derived assets per patient, missing optional masks,
-   WSI pyramids, MRI frames and RT references. Trusted computations select
-   scientific inputs inside that admitted collection; aggregates retain
-   dsBase-aligned patient-level disclosure gates. Sparse assets must never
-   silently shrink the admitted privacy cohort.
-4. Bind derived identities to exact input revision plus asset/file digests and
-   the effective tool/model/parameters/reference geometry. Add a trusted
-   server-side writeback adapter with a scoped writer capability, staging and
-   explicit finalize. Analysts never receive the capability or individual
-   derived assets. Register each derived generation and cache's full input
-   patient set with the store. A source change invalidates dependent derivation
-   identities even if a logical asset name is reused.
-5. Add revocation checks before staging, at trusted-reference resolution and
-   before result acceptance. A site-local deletion coordinator must drain active
-   sessions/jobs, reject renewed capabilities, clear worker/session caches,
-   propagate removal to registered derivatives/backups and return an
-   acknowledgment. Until that exists, the store receipt honestly leaves compute
-   and backup coordination pending. Revoking a manifest already blocks the
-   current reader's subsequent admission/revalidation; it does not erase RAM.
-6. Preserve current CSV/file functionality and optional Arrow/S3 adapters. Add
-   shared Python/R contract fixtures for single-file, DICOM, multi-series,
-   geometry/RT references, sparse masks, derived generations and revocation,
-   including a malicious out-of-scope URI and version drift.
+S3 profiles need the prepared dsImaging S3 capability using `paws.storage` and
+`paws.common`. Core collection admission needs no Arrow; scientific/Parquet
+capabilities may need it. The URL preserves endpoint, signing region,
+path/virtual/automatic addressing and configured encryption fields. An empty
+endpoint uses the SDK's AWS region/partition rules. Set an institution or FIPS
+endpoint explicitly when needed. A manager's localhost address works only if
+the compute server shares its network namespace. Install institution CA trust
+on the compute profile; a manager-local CA file is not a portable resource field.
 
-All changes are resource/runtime preparation. They introduce no per-analysis
-contracts, administrator study rosters, operation approvals or new analyst
-credentials. Scientific capability and disclosure decisions remain inside the
-prepared DataSHIELD server profile.
+Use a dedicated reader with list/read/version-read permission for the collection:
+
+| Authentication | Identity | Secret |
+| --- | --- | --- |
+| Static reader keys | Access key | Secret access key |
+| Temporary reader keys | Access key | JSON containing `secret_access_key` and `session_token` |
+| Renewing compute-node SDK profile | Empty | `{"profile":"reader"}` |
+| Compute-node IAM credential chain | Empty | Empty |
+
+Temporary keys expire; use an SDK profile or node role when renewal is needed.
+The manager's writer/source credentials are never chosen as reader credentials.
+Managed S3 supplies its separate reader keys automatically. For Python callers,
+`resource_settings(..., identity=..., secret=...)` overrides dedicated reader
+settings. The CLI accepts `DSIMAGING_RESOURCE_ACCESS_KEY` and
+`DSIMAGING_RESOURCE_SECRET_KEY` (including credential JSON); no key goes in a URL.
+
+## Armadillo
+
+Choose **Armadillo** and enter its base URL and existing project under
+**Resource destination and reader credentials**. The screen provides:
+
+1. A **Download collection descriptor** JSON containing the same native
+   collection URL, identity and secret as the Opal resource. Upload it unchanged
+   to the indicated `resource_descriptors` folder in the Armadillo project
+   explorer. The filename includes the release ID to keep older resources pinned.
+2. The Armadillo resource form's project, name, raw-object URL and format
+   `dsimaging-collection:1`. Its outer identity and secret are empty. Use these
+   fields or the supplied `MolgenisArmadillo::armadillo.upload_resource()` command
+   to register the resource in the `resources` folder.
+
+Keep raw descriptor downloads administrator-only; analysts receive Resource-use
+permission. Armadillo supplies a scoped internal JWT for fetching the descriptor;
+dsImaging discards that JWT before accessing storage and uses only the reader
+credentials inside the descriptor. No marker table or compute registry is needed.
+See the official [Armadillo project explorer and resource URL documentation](https://molgenis.github.io/molgenis-service-armadillo/pages/basic_usage/armadillo_ui/).
+
+## Reader coverage and boundaries
+
+The relational reader preserves the complete patient roster and case/series/asset
+relations, sparse masks, RT/SEG references, WSI bundles and derived input/generation
+pins. It validates release receipts, scope and exact file bytes/sizes/versions;
+unknown major contract versions, stale derived generations and revoked releases
+are rejected where required. ETags are not content hashes. Scientific runners
+still have their own supported-input requirements. No individual images, mappings,
+credentials or patient-level derived results become analyst-visible.
+
+A schema-1 projection remains in released stores for existing resource consumers.
+The advanced `dsimaging-admin dataset resource-plan` command still targets those
+schema-1 datasets; its marker/registry plan is specific to that compatibility
+contract, not the collection workflow above. Existing schema-1 resources remain
+readable. New collections use the relational resource without that projection.
+
+Revocation blocks later admission and access; it does not erase already assigned
+tables, worker RAM, external caches or backups. The store's deletion receipt keeps
+compute/backup coordination pending until those owners drain sessions/jobs and
+clear affected data. Automatic reader cache registration/writeback/deletion
+acknowledgments remain integration work. Statistical outputs keep dsBase-aligned
+disclosure gates; no bespoke thresholds or per-analysis setup is added.

@@ -1,12 +1,15 @@
 """Private workstation state and small operations used by the manager UI.
 
-This module deliberately has no dependency on Streamlit. Store and source
-credentials are never included in an exported resource plan or an audit entry.
+This module deliberately has no dependency on Streamlit. Manager writer and
+source-service credentials are never included in an exported resource plan or an audit entry.
+Dedicated resource reader credentials are included in private resource downloads.
 """
 
 from __future__ import annotations
 
 import hashlib
+import csv
+import io
 import json
 import os
 import secrets
@@ -93,7 +96,8 @@ def audit(home: str | Path, action: str, **details) -> None:
 
 
 def stage_uploads(home: str | Path, files: Iterable,
-                  progress: Callable[[float, str], None] | None = None) -> list[str]:
+                  progress: Callable[[float, str], None] | None = None,
+                  max_file_bytes: int = 1024 ** 3) -> list[str]:
     """Stage Streamlit/BytesIO uploads in verifiable, restartable chunks.
 
     Browser uploads are received by Streamlit first. Reselecting the same files
@@ -117,7 +121,7 @@ def stage_uploads(home: str | Path, files: Iterable,
     signature = hashlib.sha256(json.dumps(
         sorted((item.name, size, digest) for item, size, digest in prepared)
     ).encode()).hexdigest()
-    transfer = SafeUpload(root)
+    transfer = SafeUpload(root, max_bytes=max_file_bytes)
     total = sum(size for _, size, _ in prepared)
     completed = 0
     results = []
@@ -159,8 +163,38 @@ def clear_intake(home: str | Path) -> None:
             shutil.rmtree(path)
 
 
+def mapping_from_rows(rows: list[dict]) -> dict[str, str]:
+    mapping = {}
+    for row in rows:
+        source, patient = row.get("source", ""), row.get("patient_id", "")
+        if not source and not patient:
+            continue
+        if (not isinstance(source, str) or not source.strip() or not isinstance(patient, str)
+                or not patient or patient != patient.strip() or len(patient.encode()) > 256
+                or any(c in source + patient for c in "\r\n\x00")):
+            raise ValueError("Every mapping row needs an original ID and a patient ID without surrounding spaces or line breaks.")
+        if source in mapping:
+            raise ValueError("Each original ID, filename or folder may appear only once in the mapping.")
+        mapping[source] = patient
+    return mapping
+
+
+def read_mapping_csv(data: bytes) -> list[dict]:
+    try:
+        reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig")), strict=True)
+        if reader.fieldnames != ["source", "patient_id"] and reader.fieldnames != ["patient_id", "source"]:
+            raise ValueError("Patient mapping CSV needs exactly two columns: source, patient_id.")
+        rows = list(reader)
+        if any(None in row or None in row.values() for row in rows):
+            raise ValueError("Each CSV row must contain both source and patient_id columns.")
+        mapping_from_rows(rows)
+        return rows
+    except (UnicodeDecodeError, csv.Error):
+        raise ValueError("Use a UTF-8 CSV with columns source, patient_id.") from None
+
+
 def register_opal(*, base_url: str, token: str, resource: dict,
-                  identity: str = "", secret: str = "",
+                  identity: str | None = None, secret: str | None = None,
                   session: requests.Session | None = None) -> dict:
     """Create an Opal resourcer reference using a manager's personal token.
 
@@ -178,6 +212,8 @@ def register_opal(*, base_url: str, token: str, resource: dict,
         raise ValueError("Enter your own Opal personal access token.")
     if not resource.get("project") or not resource.get("name") or not resource.get("url"):
         raise ValueError("The resource must have a project, name and URL.")
+    identity = resource.get("identity", "") if identity is None else identity
+    secret = resource.get("secret", "") if secret is None else secret
     client = session or requests.Session()
     owns_session = session is None
     root = base_url.rstrip("/")

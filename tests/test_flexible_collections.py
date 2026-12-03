@@ -90,20 +90,20 @@ def test_canonical_dicom_reader_view_and_resource_scoping(store, tmp_path):
     assert "secret_key" not in json.dumps(plan)
     assert plan["revision"] == released["revision"]
     assert plan["registered"] is False
+    location = urlsplit(plan["resource"]["url"])
+    query = parse_qs(location.query)
+    assert location.scheme == "imaging+collection"
+    assert location.netloc == "study"
+    assert query["manifest"] == [released["collection_uri"]]
+    assert query["revision"] == [released["revision"]]
+    assert query["sha256"] == [hashlib.sha256(store.backend.read(store.backend.key_from_uri(released["collection_uri"]))).hexdigest()]
+    assert "registry" not in plan and "registry_path" not in plan
     if store.backend.kind == "filesystem":
-        assert released["revision"] in plan["resource"]["url"]
-        generated = yaml.safe_load(Path(plan["registry_path"]).read_text())
-        assert set(plan["registry"]).issubset(generated)
+        assert plan["resource"]["identity"] == plan["resource"]["secret"] == ""
     else:
-        assert released["revision"] in plan["resource"]["url"]
-        location = urlsplit(plan["resource"]["url"])
-        assert location.netloc == manifest["dataset_id"] == parse_qs(location.query)["prefix"][0].rsplit("/", 1)[-1]
         override = store.resource_settings("study", resource_endpoint="https://images.institution.example:9443")
         assert parse_qs(urlsplit(override["resource"]["url"]).query)["endpoint"] == ["https://images.institution.example:9443"]
-        # R aws.s3 prepends a nonempty region to the endpoint hostname. A boto
-        # signing region must not become that hostname prefix for generic S3.
-        assert parse_qs(urlsplit(override["resource"]["url"]).query, keep_blank_values=True)["region"] == [""]
-        assert store.backend.region == "us-east-1"
+        assert parse_qs(urlsplit(override["resource"]["url"]).query)["region"] == ["us-east-1"]
         explicit = store.resource_settings("study", resource_endpoint="https://s3.example.org", resource_region="eu-west-1")
         assert parse_qs(urlsplit(explicit["resource"]["url"]).query)["region"] == ["eu-west-1"]
         with pytest.raises(ValueError, match="resource_endpoint"):
@@ -175,7 +175,7 @@ def test_crash_after_current_commit_recovers_receipt(store, tmp_path):
     assert store.finalize("study", [source], "receipt") == released
     assert store.repair()["ok"]
     if store.backend.kind == "filesystem":
-        generated = yaml.safe_load(Path(store.resource_settings("study")["registry_path"]).read_text())
+        generated = yaml.safe_load(Path(store.backend.uri("registry.yaml")).read_text())
         assert released["reader_projection"]["resource_id"] in generated
 
 
@@ -328,7 +328,7 @@ def test_compare_and_swap_rejects_stale_file_etag(tmp_path):
         backend.write("current.json", b"three", expected_etag=first["etag"])
 
 
-def test_native_aws_handoff_has_explicit_base_endpoint_and_region(tmp_path):
+def test_native_aws_handoff_uses_sdk_endpoint_rules_and_signing_region(tmp_path):
     with mock_aws():
         client = boto3.client("s3", region_name="eu-west-1")
         client.create_bucket(Bucket="native-aws-images", CreateBucketConfiguration={"LocationConstraint": "eu-west-1"})
@@ -338,12 +338,12 @@ def test_native_aws_handoff_has_explicit_base_endpoint_and_region(tmp_path):
         store.finalize("native", [asset(tmp_path)], "initial")
         plan = store.resource_settings("native")
         query = parse_qs(urlsplit(plan["resource"]["url"]).query, keep_blank_values=True)
-        assert query["endpoint"] == ["https://s3.amazonaws.com"]
+        assert query["endpoint"] == [""]
         assert query["region"] == ["eu-west-1"]
         assert store.backend.endpoint is None
         assert store.backend.region == "eu-west-1"
         override = store.resource_settings("native", resource_endpoint="https://institution.example")
         overridden = parse_qs(urlsplit(override["resource"]["url"]).query, keep_blank_values=True)
         assert overridden["endpoint"] == ["https://institution.example"]
-        assert overridden["region"] == [""]
-        assert any("partitions" in note and "static" in note for note in plan["reader_notes"])
+        assert overridden["region"] == ["eu-west-1"]
+        assert "aws.s3" not in json.dumps(plan)
