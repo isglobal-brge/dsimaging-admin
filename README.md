@@ -6,13 +6,19 @@ history and a small transitional PyPI package; it no longer implements the tool.
 
 ## Switch
 
-Install the replacement in the environment where you used the tool:
+Remove the old distribution, then install the replacement in the environment
+where you used the tool:
 
 ```sh
-python -m pip install --upgrade dsimaging-store
+python -m pip uninstall dsimaging-admin
+python -m pip install --upgrade --force-reinstall dsimaging-store
 # Or, for an isolated command-line installation:
 pipx install dsimaging-store
 ```
+
+Reinstallation restores the `dsimaging` command if removing the previous
+distribution removed that shared command file. For a fresh environment,
+`python -m pip install dsimaging-store` is sufficient.
 
 Run `dsimaging start` for the **dsImaging store** web interface and
 `dsimaging-store --help` for the CLI. Replace `dsimaging-admin` with
