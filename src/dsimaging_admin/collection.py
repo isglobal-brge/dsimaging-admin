@@ -544,11 +544,13 @@ class CollectionStore:
                  "manifest_uri": manifest_uri}
         url, commands, notes = "imaging+dataset://" + resource_id, [], []
         if self.backend.kind == "s3":
-            endpoint = kwargs.get("resource_endpoint", self.backend.endpoint) or ""
+            requested_endpoint = kwargs.get("resource_endpoint", self.backend.endpoint)
+            native_aws = not requested_endpoint
+            endpoint = requested_endpoint or "https://s3.amazonaws.com"
             match = re.fullmatch(r"https?://[A-Za-z0-9][A-Za-z0-9.-]*(?::([0-9]{1,5}))?", endpoint) if endpoint else None
             if endpoint and (not match or len(endpoint.encode()) > 512 or match.group(1) and not 1 <= int(match.group(1)) <= 65535):
                 raise ValueError("resource_endpoint must be an HTTP(S) host with optional port and no credentials, path or query")
-            resource_region = kwargs.get("resource_region", self.config.get("resource_region", "" if endpoint else self.backend.region)) or ""
+            resource_region = kwargs.get("resource_region", self.config.get("resource_region", self.backend.region if native_aws else "")) or ""
             if not isinstance(resource_region, str) or len(resource_region.encode()) > 64 or resource_region and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", resource_region):
                 raise ValueError("resource_region must contain only letters, digits and dashes")
             prefix = self.backend.full_key(self._base(collection_id) + "/revisions/" + revision["revision"])
@@ -557,6 +559,13 @@ class CollectionStore:
             entry.update(endpoint=endpoint, region=resource_region,
                          credentials_ref=kwargs.get("credentials_ref", "imaging_reader"))
             notes.append("The compute profile needs Arrow and aws.s3 >= 0.3.22; older aws.s3 signing is incompatible with the bundled S3 service.")
+            if native_aws:
+                notes.append("Native AWS handoff uses the standard commercial AWS S3 base endpoint and configured region. Other AWS partitions and temporary role credentials require separate reader qualification; the current resource reader carries static identity/secret only.")
+            else:
+                host = endpoint.split("://", 1)[1].split(":", 1)[0].lower()
+                if (not resource_region and "." in host and not host.endswith(".local")
+                        and host != "s3.amazonaws.com" and not re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", host)):
+                    notes.append("The current dsImaging reader resets an empty region for dotted institution hostnames and may prefix us-east-1 to this endpoint. Qualify a compute-local DNS/proxy route with valid TLS or apply the proposed reader fix before registration.")
         else:
             notes.append("Current dsImaging requires the generated registry.yaml on the compute node and its dsimaging.registry_path option. Mount the store at the same absolute path.")
             commands.append("# Compute profile startup: options(dsimaging.registry_path = " + json.dumps(self.backend.uri("registry.yaml")) + ")")

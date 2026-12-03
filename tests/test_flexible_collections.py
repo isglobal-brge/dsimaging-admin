@@ -326,3 +326,24 @@ def test_compare_and_swap_rejects_stale_file_etag(tmp_path):
     backend.write("current.json", b"two", expected_etag=first["etag"])
     with pytest.raises(ConflictError):
         backend.write("current.json", b"three", expected_etag=first["etag"])
+
+
+def test_native_aws_handoff_has_explicit_base_endpoint_and_region(tmp_path):
+    with mock_aws():
+        client = boto3.client("s3", region_name="eu-west-1")
+        client.create_bucket(Bucket="native-aws-images", CreateBucketConfiguration={"LocationConstraint": "eu-west-1"})
+        store = CollectionStore({"backend": "s3", "bucket": "native-aws-images", "region": "eu-west-1",
+                                 "client": client, "state_dir": str(tmp_path / "state")})
+        store.create_collection("native")
+        store.finalize("native", [asset(tmp_path)], "initial")
+        plan = store.resource_settings("native")
+        query = parse_qs(urlsplit(plan["resource"]["url"]).query, keep_blank_values=True)
+        assert query["endpoint"] == ["https://s3.amazonaws.com"]
+        assert query["region"] == ["eu-west-1"]
+        assert store.backend.endpoint is None
+        assert store.backend.region == "eu-west-1"
+        override = store.resource_settings("native", resource_endpoint="https://institution.example")
+        overridden = parse_qs(urlsplit(override["resource"]["url"]).query, keep_blank_values=True)
+        assert overridden["endpoint"] == ["https://institution.example"]
+        assert overridden["region"] == [""]
+        assert any("partitions" in note and "static" in note for note in plan["reader_notes"])

@@ -32,8 +32,32 @@ the final prefix segment. The relational manifest retains the collection ID.
 HTTP(S) host/port; creating the handoff does not contact that host or send keys.
 The R handoff defaults `region` to empty for a custom endpoint because current
 `aws.s3` prefixes nonempty regions onto its hostname. Boto signing still uses
-the configured region; native AWS endpoints retain their region. An explicit
-`resource_region` override is available for site-specific R configurations.
+the configured region. Native AWS handoffs explicitly use
+`https://s3.amazonaws.com` and the configured region (for example `eu-west-1`);
+the current reader turns an empty endpoint into an invalid hostname instead of
+using the SDK default. Offline checks of `aws.s3`'s URL constructor verified
+`s3.amazonaws.com` for `us-east-1` and `s3-eu-west-1.amazonaws.com` for
+`eu-west-1`, with no AWS requests. An explicit `resource_region` override remains
+available for site-specific R configurations.
+
+These are standard commercial AWS handoff settings, not live AWS qualification.
+China/GovCloud partitions, FIPS/access-point endpoints and temporary role
+credentials need separate reader work/qualification. The Python writer uses
+the normal SDK credential chain, profiles and optional session tokens; the
+current DataSHIELD resource reader passes only static identity/secret fields
+and does not propagate an STS session token. Do not copy temporary credentials
+into a resource and claim automatic role renewal.
+
+There is a further current-reader limitation for generic institution FQDNs:
+dsImaging's `.auto_region` treats explicit empty region as unspecified and
+returns `us-east-1` for most dotted hostnames. IP, localhost, single-label and
+`.local` endpoints avoid that behavior and were used for the real local S3
+admission. Merely emitting `region=` therefore does not prove that an arbitrary
+institution FQDN works with the unchanged reader. The proposed reader change
+must preserve an explicit empty region and separate signing region from
+endpoint construction. A site-local DNS/proxy route with correctly configured
+TLS can be qualified in the meantime; do not disable certificate checks or
+claim this was tested against an institutional host.
 The prepared S3 compute flavour must supply **`aws.s3 >= 0.3.22`**, along with
 Arrow. Qualification found that 0.3.21 omitted a signed
 `x-amz-content-sha256` header that the bundled S3 service requires; this is an
