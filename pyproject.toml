@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "dsimaging-admin"
-version = "0.3.16"
-description = "Admin CLI for managing medical imaging datasets in S3/MinIO for DataSHIELD"
+version = "0.4.0"
+description = "One local tool for imaging collections, storage and DataSHIELD resources"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
@@ -13,7 +13,7 @@ authors = [
     { name = "David Sarrat Gonzalez", email = "david.sarrat@isglobal.org" },
     { name = "Juan R Gonzalez", email = "juanr.gonzalez@isglobal.org" },
 ]
-keywords = ["datashield", "medical-imaging", "minio", "s3", "dicom", "radiomics"]
+keywords = ["datashield", "medical-imaging", "s3", "dicom", "radiomics"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Healthcare Industry",
@@ -30,6 +30,8 @@ dependencies = [
     "filelock>=3.13.0",
     "requests>=2.31.0",
     "pydicom>=3.0.0",
+    "nibabel>=5.0",
+    "streamlit>=1.51",
 ]
 
 [project.optional-dependencies]
@@ -38,6 +40,7 @@ ui = [
 ]
 
 [project.scripts]
+dsimaging = "dsimaging_admin.app:main"
 dsimaging-admin = "dsimaging_admin.cli:main"
 
 [project.urls]

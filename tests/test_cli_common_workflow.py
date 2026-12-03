@@ -686,7 +686,7 @@ class CommonWorkflowTests(unittest.TestCase):
                 return value
 
             with patch.object(ui.st.sidebar, "text_input", side_effect=text_input), \
-                    patch.object(ui.st.sidebar, "selectbox", return_value="minio"), \
+                    patch.object(ui.st.sidebar, "selectbox", return_value="s3-compatible"), \
                     patch.object(ui.st.sidebar, "subheader"), \
                     patch.object(ui.st.sidebar, "caption"), \
                     patch.object(ui.st.sidebar, "markdown") as markdown:
@@ -706,7 +706,7 @@ class CommonWorkflowTests(unittest.TestCase):
             with patch.dict(os.environ, {"DSIMAGING_CONTROLLER_TOKEN": ""}), \
                     patch.object(ui.st.sidebar, "text_input",
                                  side_effect=changed_controller), \
-                    patch.object(ui.st.sidebar, "selectbox", return_value="minio"), \
+                    patch.object(ui.st.sidebar, "selectbox", return_value="s3-compatible"), \
                     patch.object(ui.st.sidebar, "subheader"), \
                     patch.object(ui.st.sidebar, "caption"), \
                     patch.object(ui.st.sidebar, "markdown"):

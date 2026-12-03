@@ -1,3 +1,3 @@
-"""dsimaging-admin: Admin CLI for managing medical imaging datasets in S3/MinIO."""
+"""One tool for site-controlled imaging collections and DataSHIELD resources."""
 
-__version__ = "0.3.16"
+__version__ = "0.4.0"

@@ -79,13 +79,13 @@ from dsimaging_admin.store import (
 
 
 DEFAULT_CONFIG_PATH = os.path.expanduser("~/.dsimaging.yaml")
-BACKENDS = ["auto", "minio", "aws", "s3-compatible"]
+BACKENDS = ["auto", "aws", "s3-compatible"]
 
 
 def launch_ui(host: str = "127.0.0.1", port: int = 8501,
               open_browser: bool = False,
               environment: dict[str, str] | None = None) -> None:
-    script = Path(__file__).resolve()
+    script = Path(__file__).with_name("flex_ui.py").resolve()
     args = [
         sys.executable,
         "-m",
@@ -447,7 +447,7 @@ def _has_owned_local_compose_project(config: dict) -> bool:
 
 def _can_initialize_local_project(config: dict) -> bool:
     return bool(
-        config.get("resolved_backend") == "minio"
+        config.get("resolved_backend") == "s3-compatible"
         and is_loopback_s3_endpoint(config.get("endpoint"))
     )
 

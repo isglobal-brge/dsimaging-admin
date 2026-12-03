@@ -316,7 +316,7 @@ class DatasetCliTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_MOTO, "moto is not installed")
     def test_backend_aws_ignores_profile_endpoint(self):
-        """--backend aws must not inherit the stored profile's MinIO endpoint."""
+        """--backend aws must not inherit the stored profile's S3 endpoint."""
         with mock_aws(), tempfile.TemporaryDirectory() as tmpdir:
             bucket = "imaging-data"
             boto3.client("s3", region_name="us-east-1").create_bucket(Bucket=bucket)

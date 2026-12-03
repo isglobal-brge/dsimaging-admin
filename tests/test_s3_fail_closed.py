@@ -17,7 +17,7 @@ class DeleteObjectVersionsContractTests(unittest.TestCase):
         self.assertTrue(is_loopback_s3_endpoint("http://127.0.0.1:9000"))
         self.assertTrue(is_loopback_s3_endpoint("http://localhost:9000"))
         self.assertTrue(is_loopback_s3_endpoint("http://[::1]:9000"))
-        self.assertFalse(is_loopback_s3_endpoint("https://minio.example.org"))
+        self.assertFalse(is_loopback_s3_endpoint("https://s3.example.org"))
         self.assertFalse(is_loopback_s3_endpoint("https://localhost.example.org"))
 
     def test_rejects_any_entry_without_key_or_version_before_deleting(self):

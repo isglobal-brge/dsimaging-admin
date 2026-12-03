@@ -1,4 +1,4 @@
-"""S3/MinIO client helpers."""
+"""S3 client helpers."""
 
 import hashlib
 import json
@@ -86,14 +86,6 @@ def detect_backend(endpoint: str | None, override: str = "auto") -> tuple[str, s
     lower = endpoint.lower()
     if not lower or is_native_aws_s3_endpoint(endpoint):
         return "aws", "empty endpoint or native AWS S3 host"
-    if (
-        "minio" in lower
-        or lower.startswith("http://127.0.0.1")
-        or lower.startswith("http://localhost")
-        or lower.startswith("https://127.0.0.1")
-        or lower.startswith("https://localhost")
-    ):
-        return "minio", "local/minio endpoint heuristic"
     return "s3-compatible", "custom S3-compatible endpoint"
 
 
@@ -102,7 +94,7 @@ def create_client(endpoint: str | None, access_key: str | None = None,
                   region: str = "") -> boto3.client:
     """Create a boto3 S3 client.
 
-    For MinIO (IP/localhost endpoints), region defaults to "us-east-1"
+    For custom S3 endpoints, region defaults to "us-east-1"
     as a dummy value that boto3 accepts.
     """
     endpoint = validate_s3_endpoint(endpoint)

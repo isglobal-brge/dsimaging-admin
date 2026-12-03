@@ -172,7 +172,7 @@ def _hydrate_local_store_profile(config: dict) -> dict:
             f"Could not load local store project {store_path}: {exc}"
         ) from exc
     local_values = {
-        "backend": "minio",
+        "backend": "s3-compatible",
         "endpoint": store.endpoint,
         "bucket": store.bucket,
         "access_key": store.access_key,
@@ -548,11 +548,11 @@ class _DeprecatedDatasetAlias(click.Command):
 @click.version_option(__version__)
 @click.option("--profile", default=lambda: os.environ.get("DSIMAGING_PROFILE"),
               help="Configuration profile in ~/.dsimaging.yaml")
-@click.option("--endpoint", default=None, help="S3/MinIO endpoint URL")
+@click.option("--endpoint", default=None, help="S3/S3 endpoint URL")
 @click.option("--access-key", default=None, help="S3 access key")
 @click.option("--secret-key", default=None, help="S3 secret key")
 @click.option("--bucket", default=None, help="S3 bucket name")
-@click.option("--region", default=None, help="S3 region (empty for MinIO)")
+@click.option("--region", default=None, help="S3 region (empty for S3)")
 @click.option("--controller-url", default=None,
               help="dsimaging-store controller URL")
 @click.option("--controller-token", default=None,
@@ -560,7 +560,7 @@ class _DeprecatedDatasetAlias(click.Command):
 @click.option("--skip-controller", is_flag=True,
               help="Do not call the dsimaging-store controller")
 @click.option("--backend",
-              type=click.Choice(["auto", "minio", "aws", "s3-compatible"]),
+              type=click.Choice(["auto", "aws", "s3-compatible"]),
               default=None,
               help="Storage backend override")
 @click.pass_context
@@ -622,7 +622,7 @@ def main(ctx, profile, endpoint, access_key, secret_key, bucket, region,
             else:
                 raise
     backend = _resolve_backend(backend, cfg)
-    # A stored profile endpoint applies only to store backends (auto/minio/
+    # A stored profile endpoint applies only to store backends (auto/s3/
     # s3-compatible); when AWS is requested, only an explicit CLI flag or
     # DSIMAGING_ENDPOINT env value may set the endpoint.
     endpoint_cfg = {} if backend == "aws" else cfg
@@ -715,12 +715,12 @@ def main(ctx, profile, endpoint, access_key, secret_key, bucket, region,
 
 @main.command("init")
 @click.option("--profile", default="default", help="Profile name to write")
-@click.option("--endpoint", prompt="S3/MinIO endpoint", default="http://127.0.0.1:9000")
+@click.option("--endpoint", prompt="S3/S3 endpoint", default="http://127.0.0.1:9000")
 @click.option("--bucket", prompt="Bucket name", default="imaging-data")
 @click.option("--access-key", prompt="Access key")
 @click.option("--secret-key", prompt="Secret key", hide_input=True,
               confirmation_prompt=True)
-@click.option("--region", prompt="Region (empty for MinIO)", default="")
+@click.option("--region", prompt="Region (empty for S3)", default="")
 @click.option("--controller-url", prompt="Controller URL", default="http://127.0.0.1:8080")
 @click.option("--set-default/--no-set-default", default=True,
               help="Make this profile the default profile")
@@ -786,7 +786,7 @@ def profile_group():
 @click.option("--store-path", default=None, type=click.Path(file_okay=False),
               help="Point at a generated local store project")
 @click.option("--backend", type=click.Choice(
-    ["auto", "minio", "aws", "s3-compatible"]), default="auto")
+    ["auto", "aws", "s3-compatible"]), default="auto")
 @click.option("--endpoint", default=None, help="S3-compatible endpoint")
 @click.option("--bucket", default="imaging-data", show_default=True)
 @click.option("--region", default="", help="AWS region")
@@ -943,30 +943,30 @@ def ui_launch(ctx, host, port, open_browser):
 @click.argument("path", required=True, type=click.Path(file_okay=False))
 @click.option("--force", is_flag=True, help="Overwrite generated store files")
 @click.option("--controller-image", default=DEFAULT_CONTROLLER_IMAGE,
-              show_default=True, help="Controller image for image-based stores")
+              show_default=True, help="Unified manager image for all store services")
 @click.option("--store-source", default=None, type=click.Path(file_okay=False),
-              help="Use a local dsimaging-store checkout for controller builds")
-@click.option("--backend", type=click.Choice(["auto", "minio", "aws", "s3-compatible"]),
+              help="Build the unified image from an admin checkout (or store checkout with sibling admin)")
+@click.option("--backend", type=click.Choice(["auto", "aws", "s3-compatible"]),
               default=None, help="Backend override for provisioning")
 @click.option("--kms-key", default=None,
               help="AWS KMS key ARN for SSE-KMS; empty uses SSE-S3 AES256")
 @click.option("--access-key", default=None, help="S3 access key override")
 @click.option("--secret-key", default=None, help="S3 secret key override")
 @click.option("--bucket", default=None, help="Bucket name override")
-@click.option("--minio-port", default=None, type=int,
-              help="MinIO port [default: the global --endpoint port, else 9000]")
+@click.option("--s3-port", default=None, type=int,
+              help="S3 port [default: the global --endpoint port, else 9000]")
 @click.option("--console-port", default=9001, show_default=True)
 @click.option("--controller-port", default=8080, show_default=True)
 @click.option("--reconcile-interval", default=10, show_default=True)
 @click.pass_context
 def store_init(ctx, path, force, controller_image, store_source, backend, kms_key,
-               access_key, secret_key, bucket, minio_port, console_port,
+               access_key, secret_key, bucket, s3_port, console_port,
                controller_port,
                reconcile_interval):
-    """Provision a store: MinIO Compose locally, or AWS S3/SQS on AWS.
+    """Provision a store: S3 Compose locally, or AWS S3/SQS on AWS.
 
     PATH is the explicit destination directory for the generated Compose
-    project files (docker-compose.yml, .env, init-bucket.sh); files are
+    project files (docker-compose.yml and .env); files are
     never written implicitly to the current directory.
 
     AWS mode requires IAM permissions for s3:CreateBucket,
@@ -974,10 +974,11 @@ def store_init(ctx, path, force, controller_image, store_source, backend, kms_ke
     s3:PutBucketNotification, sqs:CreateQueue and sqs:SetQueueAttributes.
     """
     bucket = bucket or ctx.obj["bucket"]
-    backend_override = backend or ctx.obj.get("backend") or "auto"
+    backend_override = backend or ctx.obj.get("backend_selection") or "auto"
     resolved_backend, rationale = detect_backend(ctx.obj.get("endpoint") or None,
                                                  backend_override)
-    if resolved_backend == "s3-compatible":
+    if resolved_backend == "s3-compatible" and not (
+            backend_override == "auto" and is_loopback_s3_endpoint(ctx.obj.get("endpoint") or "")):
         raise click.ClickException(
             "an existing S3-compatible endpoint is connect-only; "
             "configure a profile and run 'dsimaging-admin doctor'"
@@ -1029,8 +1030,8 @@ def store_init(ctx, path, force, controller_image, store_source, backend, kms_ke
     # credential default; only options on `store init` may override generation.
     access_key = access_key or None
     secret_key = secret_key or None
-    if minio_port is None:
-        minio_port = _local_endpoint_port(ctx.obj.get("endpoint")) or 9000
+    if s3_port is None:
+        s3_port = _local_endpoint_port(ctx.obj.get("endpoint")) or 9000
     try:
         cfg = init_store(
             path,
@@ -1040,7 +1041,7 @@ def store_init(ctx, path, force, controller_image, store_source, backend, kms_ke
             access_key=access_key,
             secret_key=secret_key,
             bucket=bucket,
-            minio_port=minio_port,
+            s3_port=s3_port,
             console_port=console_port,
             controller_port=controller_port,
             reconcile_interval=reconcile_interval,
@@ -1308,7 +1309,7 @@ def store_doctor_cmd(ctx, path, output):
 def publish(ctx, dataset_id_arg, source_arg, dataset_id_option, source_option,
             metadata, privacy_unit_column, label_column, label_levels, modality,
             replace, atomic, dry_run, skip_dicom_checks, verify_mode):
-    """Publish a local dataset to S3/MinIO.
+    """Publish a local dataset to S3/S3.
 
     SOURCE accepts single-file image containers. MHD and detached NRRD/MHA
     sidecars are rejected; use inline NRRD/MHA or NIfTI instead.

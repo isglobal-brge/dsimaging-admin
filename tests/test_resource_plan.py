@@ -39,7 +39,7 @@ class ResourcePlanTests(unittest.TestCase):
         )
 
         invalid = (
-            {"endpoint": "https://s3.example.org/minio"},
+            {"endpoint": "https://s3.example.org/s3"},
             {"bucket": "Bad_Bucket"},
             {"region": "eu_west"},
         )
@@ -95,7 +95,7 @@ class ResourcePlanTests(unittest.TestCase):
                     "dataset", "resource-plan", "study_ct_v1",
                     "--target", "opal", "--project", "IMAGING",
                     "--name", "study_images",
-                    "--resource-endpoint", "http://minio:9000",
+                    "--resource-endpoint", "http://s3:9000",
                 ])
 
         self.assertEqual(result.exit_code, 0, result.output)
@@ -119,7 +119,7 @@ class ResourcePlanTests(unittest.TestCase):
                 "name": "study_images",
                 "url": (
                     "imaging+dataset://study_ct_v1?"
-                    "endpoint=http%3A%2F%2Fminio%3A9000&"
+                    "endpoint=http%3A%2F%2Fs3%3A9000&"
                     "bucket=imaging-data&prefix=datasets%2Fstudy_ct_v1"
                 ),
             },
@@ -135,7 +135,7 @@ class ResourcePlanTests(unittest.TestCase):
             "commands": [(
                 'opalr::opal.resource_create(opal, project = "IMAGING", '
                 'name = "study_images", url = "imaging+dataset://study_ct_v1?'
-                'endpoint=http%3A%2F%2Fminio%3A9000&bucket=imaging-data&'
+                'endpoint=http%3A%2F%2Fs3%3A9000&bucket=imaging-data&'
                 'prefix=datasets%2Fstudy_ct_v1", identity = '
                 'Sys.getenv("DSIMAGING_RESOURCE_ACCESS_KEY"), secret = '
                 'Sys.getenv("DSIMAGING_RESOURCE_SECRET_KEY"))'
@@ -210,7 +210,7 @@ class ResourcePlanTests(unittest.TestCase):
                     "dataset", "resource-plan", "imaging.contract-v1",
                     "--target", "armadillo", "--project", "imaging",
                     "--armadillo-url", "https://armadillo.example.org/",
-                    "--resource-endpoint", "http://minio:9000",
+                    "--resource-endpoint", "http://s3:9000",
                     "--credentials-ref", "imaging_store_ro",
                 ])
 
@@ -243,7 +243,7 @@ class ResourcePlanTests(unittest.TestCase):
                 "manifest_uri": (
                     "s3://site-images/datasets/imaging.contract-v1/manifest.yaml"
                 ),
-                "endpoint": "http://minio:9000",
+                "endpoint": "http://s3:9000",
                 "credentials_ref": "imaging_store_ro",
                 "region": "eu-west-1",
             },

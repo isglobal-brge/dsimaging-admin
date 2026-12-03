@@ -28,9 +28,6 @@ from dsimaging_admin.s3 import (
 )
 from dsimaging_admin.store import (
     DEFAULT_CONTROLLER_IMAGE,
-    DEFAULT_MC_IMAGE,
-    DEFAULT_MINIO_IMAGE,
-    INIT_BUCKET_SCRIPT,
     init_store,
     load_store_config,
 )
@@ -200,79 +197,8 @@ class AdminFeatureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "dataset_id must match"):
             verify_dataset(FakeS3({}), "imaging-data", "../other")
 
-    def test_store_init_generates_compose_project(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            cfg = init_store(
-                tmpdir,
-                controller_image="example/dsimaging-store-controller:test",
-                bucket="custom-bucket",
-            )
-            loaded = load_store_config(tmpdir)
-            with open(os.path.join(tmpdir, "docker-compose.yml"), encoding="utf-8") as f:
-                compose = f.read()
-            with open(os.path.join(tmpdir, ".env"), encoding="utf-8") as f:
-                env = f.read()
-            env_mode = stat.S_IMODE(
-                os.stat(os.path.join(tmpdir, ".env")).st_mode)
-            with open(os.path.join(tmpdir, "init-bucket.sh"), encoding="utf-8") as f:
-                init_script = f.read()
 
-        self.assertEqual(cfg.bucket, "custom-bucket")
-        self.assertEqual(loaded.bucket, "custom-bucket")
-        self.assertTrue(cfg.access_key.startswith("dsimg"))
-        self.assertNotEqual(cfg.access_key, "minioadmin")
-        self.assertNotEqual(cfg.secret_key, "minioadmin123")
-        self.assertTrue(cfg.controller_token)
-        self.assertTrue(cfg.webhook_token)
-        self.assertEqual(cfg.controller_token, loaded.controller_token)
-        self.assertEqual(cfg.webhook_token, loaded.webhook_token)
-        self.assertNotIn("access_key", cfg.to_dict())
-        self.assertNotIn("secret_key", cfg.to_dict())
-        self.assertNotIn("controller_token", cfg.to_dict())
-        self.assertNotIn("webhook_token", cfg.to_dict())
-        self.assertEqual(cfg.to_dict()["credentials"], "configured")
-        self.assertEqual(env_mode, 0o600)
-        self.assertIn("example/dsimaging-store-controller:test", env)
-        self.assertIn("DSIMAGING_CONTROLLER_TOKEN=", env)
-        self.assertIn("DSIMAGING_CONTROLLER_TOKEN", compose)
-        self.assertIn("DSIMAGING_WEBHOOK_TOKEN=", env)
-        self.assertIn(
-            'MINIO_NOTIFY_WEBHOOK_AUTH_TOKEN_DSIMAGING: '
-            '"Bearer ${DSIMAGING_WEBHOOK_TOKEN:',
-            compose,
-        )
-        self.assertIn("DSIMAGING_WEBHOOK_TOKEN", compose)
-        self.assertIn('127.0.0.1:${MINIO_PORT:-9000}:9000', compose)
-        self.assertIn(
-            '127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001', compose)
-        self.assertIn('127.0.0.1:${CONTROLLER_PORT:-8080}:8080', compose)
-        self.assertIn("controller", compose)
-        self.assertIn("minio", compose)
-        self.assertIn("mc event remove", init_script)
-        self.assertNotIn("grep -qi", init_script)
 
-    def test_store_default_images_are_versioned_and_digest_pinned(self):
-        self.assertEqual(
-            DEFAULT_CONTROLLER_IMAGE,
-            "davidsarrat/dsimaging-store:0.3.14@"
-            "sha256:a7028f0875a37bd7dfd0ede906cb8120bcf31f7ab729b166cf0e375f73b38d91",
-        )
-        for image in (
-                DEFAULT_CONTROLLER_IMAGE, DEFAULT_MINIO_IMAGE,
-                DEFAULT_MC_IMAGE):
-            with self.subTest(image=image):
-                self.assertNotIn(":latest", image)
-                self.assertRegex(image, r":[^@]+@sha256:[0-9a-f]{64}$")
-
-    def test_store_init_can_use_local_store_source(self):
-        with tempfile.TemporaryDirectory() as tmpdir, tempfile.TemporaryDirectory() as source:
-            os.makedirs(os.path.join(source, "controller"))
-            init_store(tmpdir, store_source=source)
-            with open(os.path.join(tmpdir, "docker-compose.yml"), encoding="utf-8") as f:
-                compose = f.read()
-
-        self.assertIn("build:", compose)
-        self.assertIn("/controller", compose)
 
     def test_store_force_init_preserves_generated_credentials(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -284,31 +210,14 @@ class AdminFeatureTests(unittest.TestCase):
         self.assertEqual(second.controller_token, first.controller_token)
         self.assertEqual(second.webhook_token, first.webhook_token)
 
-    def test_store_init_never_places_secret_in_mc_process_arguments(self):
-        self.assertNotIn(
-            'mc alias set local "${MINIO_ENDPOINT}"', INIT_BUCKET_SCRIPT)
-        self.assertIn("| mc alias import local/", INIT_BUCKET_SCRIPT)
 
     def test_store_init_rejects_dotenv_injection_and_invalid_ports(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             with self.assertRaisesRegex(ValueError, "unsafe for a Compose"):
                 init_store(tmpdir, access_key="valid\nINJECTED=value")
             with self.assertRaisesRegex(ValueError, "ports must be distinct"):
-                init_store(tmpdir, minio_port=9000, console_port=9000)
+                init_store(tmpdir, s3_port=9000, console_port=9000)
 
-    def test_store_source_path_is_quoted_in_generated_yaml(self):
-        with tempfile.TemporaryDirectory() as tmpdir, \
-                tempfile.TemporaryDirectory(prefix="store source: ") as source:
-            os.makedirs(os.path.join(source, "controller"))
-            init_store(tmpdir, store_source=source)
-            with open(os.path.join(tmpdir, "docker-compose.yml"),
-                      encoding="utf-8") as handle:
-                compose = yaml.safe_load(handle)
-
-        self.assertEqual(
-            compose["services"]["controller"]["build"]["context"],
-            os.path.join(os.path.realpath(source), "controller"),
-        )
 
     def test_cli_store_init_requires_explicit_path(self):
         runner = CliRunner()
@@ -358,7 +267,7 @@ class AdminFeatureTests(unittest.TestCase):
             self.assertEqual(
                 json.loads(result.output)["controller"], controller)
 
-    def test_cli_store_init_derives_minio_port_from_endpoint(self):
+    def test_cli_store_init_derives_s3_port_from_endpoint(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             runner = CliRunner()
             result = runner.invoke(main, [
@@ -369,21 +278,21 @@ class AdminFeatureTests(unittest.TestCase):
             self.assertEqual(result.exit_code, 0, result.output)
             with open(os.path.join(tmpdir, ".env"), encoding="utf-8") as f:
                 env = f.read()
-        self.assertIn("MINIO_PORT=9100", env)
+        self.assertIn("S3_PORT=9100", env)
 
-    def test_cli_store_init_explicit_minio_port_wins(self):
+    def test_cli_store_init_explicit_s3_port_wins(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             runner = CliRunner()
             result = runner.invoke(main, [
                 "--endpoint", "http://127.0.0.1:9100",
                 "--skip-controller",
                 "store", "init", tmpdir,
-                "--minio-port", "9200",
+                "--s3-port", "9200",
             ])
             self.assertEqual(result.exit_code, 0, result.output)
             with open(os.path.join(tmpdir, ".env"), encoding="utf-8") as f:
                 env = f.read()
-        self.assertIn("MINIO_PORT=9200", env)
+        self.assertIn("S3_PORT=9200", env)
 
     def test_cli_store_init_rejects_s3_compatible_endpoint(self):
         with tempfile.TemporaryDirectory() as tmpdir, \
@@ -440,16 +349,16 @@ class AdminFeatureTests(unittest.TestCase):
                 main,
                 ["--skip-controller", "store", "init", tmpdir],
                 env={
-                    "DSIMAGING_ACCESS_KEY": "minioadmin",
-                    "DSIMAGING_SECRET_KEY": "minioadmin123",
+                    "DSIMAGING_ACCESS_KEY": "oldcredential",
+                    "DSIMAGING_SECRET_KEY": "oldcredential123",
                 },
             )
             self.assertEqual(result.exit_code, 0, result.output)
             generated = load_store_config(tmpdir)
 
         self.assertTrue(generated.access_key.startswith("dsimg"))
-        self.assertNotEqual(generated.access_key, "minioadmin")
-        self.assertNotEqual(generated.secret_key, "minioadmin123")
+        self.assertNotEqual(generated.access_key, "oldcredential")
+        self.assertNotEqual(generated.secret_key, "oldcredential123")
 
     def test_cli_store_init_accepts_explicit_new_store_credentials(self):
         with tempfile.TemporaryDirectory() as tmpdir:

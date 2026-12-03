@@ -93,7 +93,7 @@ class StoreConfigContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "complete generated"):
                 load_store_config(tmpdir)
 
-            (Path(tmpdir) / ".env").write_text("MINIO_ROOT_USER=user\n")
+            (Path(tmpdir) / ".env").write_text("DSIMAGING_ACCESS_KEY=user\n")
             with self.assertRaisesRegex(ValueError, "docker-compose.yml"):
                 load_store_config(tmpdir)
 
@@ -110,10 +110,10 @@ class StoreConfigContractTests(unittest.TestCase):
 
     def test_load_rejects_missing_required_env_values(self):
         required = (
-            "MINIO_ROOT_USER",
-            "MINIO_ROOT_PASSWORD",
-            "MINIO_PORT",
-            "MINIO_CONSOLE_PORT",
+            "DSIMAGING_ACCESS_KEY",
+            "DSIMAGING_SECRET_KEY",
+            "S3_PORT",
+            "UI_PORT",
             "CONTROLLER_PORT",
             "BUCKET_NAME",
             "DSIMAGING_CONTROLLER_TOKEN",
@@ -137,91 +137,8 @@ class StoreConfigContractTests(unittest.TestCase):
             init_store(tmpdir)
             env_path = Path(tmpdir) / ".env"
             env_path.write_text(
-                env_path.read_text().replace("MINIO_PORT=9000", "MINIO_PORT=invalid")
+                env_path.read_text().replace("S3_PORT=9000", "S3_PORT=invalid")
             )
 
-            with self.assertRaisesRegex(ValueError, "MINIO_PORT"):
+            with self.assertRaisesRegex(ValueError, "S3_PORT"):
                 load_store_config(tmpdir)
-
-
-class FakeDoctorS3:
-    def __init__(self, *, versioning="Enabled", notification=None,
-                 marker_present=True):
-        self.versioning = versioning
-        self.notification = notification if notification is not None else {
-            "QueueConfigurations": [{
-                "QueueArn": "arn:minio:sqs::DSIMAGING:webhook",
-                "Events": ["s3:ObjectCreated:*", "s3:ObjectRemoved:*"],
-                "Filter": {"Key": {"FilterRules": [{
-                    "Name": "prefix", "Value": "datasets/",
-                }]}},
-            }],
-        }
-        self.marker_present = marker_present
-        self.calls = []
-
-    def head_bucket(self, *, Bucket):
-        self.calls.append(("head_bucket", Bucket))
-
-    def get_bucket_versioning(self, *, Bucket):
-        self.calls.append(("get_bucket_versioning", Bucket))
-        return {"Status": self.versioning} if self.versioning else {}
-
-    def get_bucket_notification_configuration(self, *, Bucket):
-        self.calls.append(("get_bucket_notification_configuration", Bucket))
-        return self.notification
-
-    def head_object(self, *, Bucket, Key):
-        self.calls.append(("head_object", Bucket, Key))
-        if not self.marker_present:
-            raise KeyError(Key)
-        return {"ContentLength": 0}
-
-
-class StoreDoctorContractTests(unittest.TestCase):
-    def _doctor(self, tmpdir, s3):
-        with patch("dsimaging_admin.store.compose_ps", return_value="running"), \
-                patch("dsimaging_admin.store.health", return_value={"status": "ok"}), \
-                patch("dsimaging_admin.store.create_client", return_value=s3):
-            return store_doctor(tmpdir)
-
-    def test_doctor_checks_generated_s3_contract(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            init_store(tmpdir)
-            s3 = FakeDoctorS3()
-            result = self._doctor(tmpdir, s3)
-
-        self.assertTrue(result["ok"])
-        self.assertTrue(result["s3"]["ok"])
-        self.assertEqual(
-            result["s3"]["versioning"],
-            {"ok": True, "status": "Enabled"},
-        )
-        self.assertTrue(result["s3"]["init_marker"]["ok"])
-        self.assertTrue(result["s3"]["notification"]["ok"])
-        self.assertEqual(s3.calls, [
-            ("head_bucket", "imaging-data"),
-            ("get_bucket_versioning", "imaging-data"),
-            ("get_bucket_notification_configuration", "imaging-data"),
-            ("head_object", "imaging-data", "datasets/.keep"),
-        ])
-
-    def test_doctor_fails_when_generated_s3_contract_is_incomplete(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            init_store(tmpdir)
-            s3 = FakeDoctorS3(
-                versioning="Suspended", notification={}, marker_present=False)
-            result = self._doctor(tmpdir, s3)
-
-        self.assertFalse(result["ok"])
-        self.assertFalse(result["s3"]["ok"])
-        self.assertFalse(result["s3"]["versioning"]["ok"])
-        self.assertFalse(result["s3"]["init_marker"]["ok"])
-        self.assertFalse(result["s3"]["notification"]["ok"])
-        self.assertIn("versioning", result["s3"]["error"])
-        self.assertIn("datasets/.keep", result["s3"]["error"])
-        self.assertIn("notification", result["s3"]["error"])
-
-
-if __name__ == "__main__":
-    unittest.main()

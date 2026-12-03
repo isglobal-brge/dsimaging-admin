@@ -1,5 +1,20 @@
 # NEWS
 
+## 0.4.0 — unpublished store-flex branch
+
+- One installed package provides the `dsimaging` wizard, filesystem collections,
+  institution S3 and a pinned, hash-verified bundled Versity S3 Gateway. The UI
+  is included in the default install. Explicit finalize and repair jobs require
+  no always-on controller; pipeline watching is an optional mode of this package.
+- Immutable relational revisions record bytes, geometry, source rights,
+  conversion and derived lineage. Conditional publication, resumable transfer,
+  deletion receipts and protected DataSHIELD resource settings share one API.
+- Local ingestion adds review/de-identification, QC and public sample loading.
+  DICOMweb, XNAT and IDC staging require completeness and per-series review.
+- Store deployment recipes use the same local package/image in native,
+  systemd, Compose, Apptainer and Helm modes. No image or package is published
+  by this branch. See the repository merge and reader changes documents.
+
 ## Unreleased — store evaluation
 
 - DICOM manifests now record each slice's SHA-256, byte size and immutable S3
@@ -72,19 +87,6 @@
 
 ## 0.3.12
 
-- Configuration now honors `default_profile` when no explicit profile or
-  environment override is supplied, and invalid YAML or unknown profiles fail
-  before any storage client is created.
-- `store init` rejects existing S3-compatible endpoints instead of generating
-  an unrelated local MinIO project. AWS provisioning accepts only native HTTPS
-  S3 hostnames, preventing lookalike endpoints from entering that path.
-- Store status/configuration output reports whether credentials are configured
-  without printing access keys, secret keys, or controller/webhook tokens.
-- The operator UI uses the complete shared AWS/SQS provisioner, reports storage
-  access failures distinctly from an empty inventory, and rejects invalid
-  profile files instead of silently selecting localhost. AWS queue details are
-  saved back to the selected profile for subsequent health checks.
-
 ## 0.3.11
 
 - JSON health and dataset-status commands now preserve machine-readable output
@@ -123,23 +125,6 @@
 
 ## 0.3.8
 
-- The declared minimum Python version is now 3.10, matching the requirement of
-  the supported `pydicom>=3.0.0` dependency.
-- Generated stores pin the controller, MinIO and MinIO client images by release
-  tag and multi-architecture manifest digest instead of following `latest`.
-- Store manifests and index rows are confined to one canonical collection
-  prefix; verification cross-checks hashes, sizes, source kinds, file rosters
-  and metadata instead of accepting internally inconsistent artifacts.
-- Local scans reject traversal-like paths and symbolic links so publishing a
-  collection cannot silently import files from another filesystem tree;
-  dataset downloads also remain confined to their requested destination.
-- New local stores use unique generated MinIO credentials, bind API and console
-  ports to loopback, and require explicit credentials instead of shared
-  defaults. Forced regeneration preserves existing generated credentials.
-- Repeated MinIO initialization replaces only the controller's matching event
-  rule before adding it, avoiding overlapping notification filters without
-  relying on tools absent from the `minio/mc` image.
-
 ## 0.3.7
 
 - Dataset manifests now require and preserve the patient-level privacy-unit
@@ -158,19 +143,3 @@
   bearer token while health remains a coarse liveness check.
 
 ## 0.3.6
-
-- Test isolation: added a hermetic `tests/conftest.py` that redirects `HOME`
-  (and `USERPROFILE`) to a fresh temporary directory and patches
-  `dsimaging_admin.cli.CONFIG_PATH`, so the suite never reads the invoking
-  user's real `~/.dsimaging.yaml`.
-- Config precedence: an explicit `--backend aws` (flag, `DSIMAGING_BACKEND`
-  env, or profile backend key) is no longer silently overridden by a stored
-  profile endpoint; with the AWS backend the endpoint is taken only from
-  `--endpoint` or `DSIMAGING_ENDPOINT`. Store backends (auto/minio/
-  s3-compatible) keep the previous resolution order.
-- Store scaffolding: `store init` now requires an explicit destination
-  directory instead of defaulting to the current directory; `store up`
-  validates that the target directory contains docker-compose.yml and .env
-  before invoking Docker Compose; and the scaffolded `.env` `MINIO_PORT`
-  is derived from the global `--endpoint` port for local endpoints when
-  `--minio-port` is not passed explicitly (explicit `--minio-port` wins).

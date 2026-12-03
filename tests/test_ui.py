@@ -48,7 +48,7 @@ class UIHelperTests(unittest.TestCase):
         self.assertFalse(ui._has_owned_local_compose_project({
             "kind": "local-store",
             "store_path": "/tmp/store",
-            "endpoint": "https://minio.example.org",
+            "endpoint": "https://s3.example.org",
         }))
         self.assertTrue(ui._has_owned_local_compose_project({
             "kind": "local-store",
@@ -60,12 +60,12 @@ class UIHelperTests(unittest.TestCase):
         import dsimaging_admin.ui as ui
 
         self.assertTrue(ui._can_initialize_local_project({
-            "resolved_backend": "minio",
+            "resolved_backend": "s3-compatible",
             "endpoint": "http://127.0.0.1:9000",
         }))
         self.assertFalse(ui._can_initialize_local_project({
             "resolved_backend": "s3-compatible",
-            "endpoint": "http://127.0.0.1:9000",
+            "endpoint": "https://s3.example.org",
         }))
 
     def test_compose_path_is_derived_only_from_the_owned_profile(self):
@@ -459,10 +459,10 @@ class StreamlitUITests(unittest.TestCase):
                         "backend": "s3-compatible",
                         "controller_url": "https://controller.example.org",
                     },
-                    "remote_minio": {
-                        "endpoint": "https://minio.example.org",
+                    "remote_s3": {
+                        "endpoint": "https://s3.example.org",
                         "bucket": "imaging-remote",
-                        "backend": "minio",
+                        "backend": "s3-compatible",
                     },
                     "aws_a": {
                         "bucket": "imaging-aws-a",
@@ -506,10 +506,10 @@ class StreamlitUITests(unittest.TestCase):
         at.radio[0].set_value("Datasets").run()
         self.assertIn("lung_ct_v1", rendered_text(at))
 
-    def test_remote_minio_profile_disables_local_compose_controls(self):
+    def test_remote_s3_profile_disables_local_compose_controls(self):
         at = self.app()
         [item for item in at.selectbox if item.label == "Profile"][0] \
-            .set_value("remote_minio").run()
+            .set_value("remote_s3").run()
         at.radio[0].set_value("Store administration").run()
 
         for label in ("Up", "Down", "Refresh status"):
