@@ -20,6 +20,15 @@ Python 3.10 or newer is required.
 
 ## Create a store
 
+Deployment note (3 December 2026): the preserved local Compose defaults use
+legacy MinIO Community Edition. Upstream is archived, and its maintainers report
+an object-write authentication bypass affecting all CE releases, with the fix
+in AIStor. Use a maintained, assessed backend for a new public or hospital
+deployment; existing MinIO compatibility remains available for migration.
+See the [upstream status](https://github.com/minio/minio) and
+[security advisory](https://github.com/minio/minio/security/advisories/GHSA-hv4r-mvr4-25vw).
+The external-store workflow below does not require Docker or MinIO.
+
 The normal local path is one command:
 
 ```bash
