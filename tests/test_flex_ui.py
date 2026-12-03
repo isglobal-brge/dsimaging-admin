@@ -201,6 +201,31 @@ class FlexUIAcceptance(unittest.TestCase):
         self.assertNotIn("series_sources", json.dumps(revision))
         self.assertNotIn(str(self.source), json.dumps(revision))
 
+    def test_mask_with_multiple_matching_images_requires_reference_review(self):
+        self.create_collection()
+        folder = Path(self.temp.name) / "multi-series"
+        folder.mkdir()
+        for name in ("t1.nii.gz", "t2.nii.gz", "mask.nii.gz"):
+            nib.save(nib.Nifti1Image(np.zeros((4, 4, 4), dtype=np.int16), np.eye(4)), folder / name)
+        self.app.radio(key="page").set_value("Add images").run()
+        self.app.radio(key="intake_source").set_value("Folder on this machine").run()
+        self.app.text_input(key="intake_local").set_value(str(folder))
+        self.app.text_input(key="intake_licence").set_value("Institution research permission").run()
+        self.app.button(key="intake_preview").click().run()
+        self.app.checkbox(key="deid_metadata").check()
+        self.app.checkbox(key="deid_pixels").check().run()
+        self.assertTrue(self.app.button(key="intake_prepare").disabled)
+        preview = self.app.session_state["review_result"]
+        mask = next(asset for asset in preview["assets"] if asset["role"] == "mask")
+        reference = next(asset for asset in preview["assets"] if Path(asset["path"]).name == "t2.nii.gz")
+        self.app.selectbox(key="deid_ref_" + mask["asset_id"]).set_value(reference["asset_id"]).run()
+        self.app.button(key="intake_prepare").click().run()
+        self.assert_clean()
+        prepared = self.app.session_state["review_prepared"]
+        prepared_mask = next(asset for asset in prepared if asset["role"] == "mask")
+        expected = prepared[[asset["asset_id"] for asset in preview["assets"]].index(reference["asset_id"])]["asset_id"]
+        self.assertEqual(prepared_mask["derived_from"], [expected])
+
 
 if __name__ == "__main__":
     unittest.main()

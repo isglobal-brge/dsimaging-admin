@@ -88,6 +88,33 @@ def _show_local_slice(assets: list[dict]) -> None:
         st.info("This image needs a compatible local viewer or codec. Complete pixel review in your usual imaging software.")
 
 
+def _mask_references(preview: dict, current: dict | None) -> tuple[dict, bool]:
+    from dsimaging_admin.ingest import _same_geometry
+
+    masks = [asset for asset in preview.get("assets", []) if asset.get("kind") == "nifti" and asset.get("role") == "mask"]
+    selections = {}
+    if not masks:
+        return selections, True
+    images = {asset["asset_id"]: asset for asset in (current or {}).get("assets", []) + preview["assets"]
+              if asset.get("kind") == "nifti" and asset.get("role", "image") == "image"}
+    with st.expander("Mask reference images", expanded=any(not mask.get("derived_from") for mask in masks)):
+        st.caption("Select the matching image for each mask. Geometry must agree; the store also checks patient identity when releasing a relation.")
+        for mask in masks:
+            candidates = [identifier for identifier, image in images.items() if _same_geometry(mask["geometry"], image["geometry"])]
+            defaults = mask.get("derived_from", [])
+            options = [None, "__unlinked__", *candidates]
+            default = options.index(defaults[0]) if len(defaults) == 1 and defaults[0] in candidates else 0
+            def label(value):
+                if value is None:
+                    return "Choose a reference"
+                if value == "__unlinked__":
+                    return "Retain without a reference (reviewed)"
+                return f"{value} · patient {images[value]['patient_id']}"
+            selections[mask["asset_id"]] = st.selectbox(f"Reference for {mask['asset_id']}", options, index=default,
+                                                         format_func=label, key="deid_ref_" + mask["asset_id"])
+    return selections, all(value is not None for value in selections.values())
+
+
 def _store_label(profile: dict) -> str:
     if profile["backend"] == "filesystem":
         return "Local folder"
@@ -428,6 +455,7 @@ def render_add_images(home: Path, store: CollectionStore) -> None:
         st.dataframe(qc, hide_index=True, width="stretch")
     else:
         st.success("No completeness or geometry issues were detected in this preview.")
+    references, references_ready = _mask_references(preview, store.current(collection))
     st.caption("Metadata checks do not prove that pixels are de-identified. Review faces, burned-in text, overlays and source usage terms locally.")
     profiles = ["research-v1"] + (["Public source — preserve reviewed bytes"] if provenance.get("source_is_public") else [])
     profile_name = st.selectbox("De-identification profile", profiles, key="deid_profile")
@@ -455,10 +483,10 @@ def render_add_images(home: Path, store: CollectionStore) -> None:
             st.error(str(exc))
             return
     ready = bool(preview.get("assets")) and not any(item.get("severity") == "error" for item in qc)
-    can_prepare = (ready and metadata_reviewed and pixels_reviewed and bool(provenance.get("licence"))
+    can_prepare = (ready and references_ready and metadata_reviewed and pixels_reviewed and bool(provenance.get("licence"))
                    and (not derived or bool(parents)) and (not opaque or external_reviewed or preserve_public))
     preparation_signature = hashlib.sha256(json.dumps([signature, st.session_state["review_fingerprint"],
-                                                       profile_name, shift, parents, conversion, external_reviewed], sort_keys=True).encode()).hexdigest()
+                                                       profile_name, shift, parents, conversion, external_reviewed, references], sort_keys=True).encode()).hexdigest()
     if st.button("Prepare local preview", disabled=not can_prepare, key="intake_prepare"):
         try:
             if _fingerprint(preview) != st.session_state["review_fingerprint"]:
@@ -471,7 +499,15 @@ def render_add_images(home: Path, store: CollectionStore) -> None:
                 staged = private_directory(home / "prepared" / preparation_signature)
                 assets = prepare_assets(paths, staging_dir=staged, patient_mapping=mapping,
                                         profile=None if preserve_public else deid_profile, provenance=provenance)
-                for asset in assets:
+                if len(assets) != len(preview["assets"]):
+                    raise ValueError("The source inventory changed. Preview the source again.")
+                prepared_ids = {source_asset["asset_id"]: prepared_asset["asset_id"]
+                                for source_asset, prepared_asset in zip(preview["assets"], assets)}
+                for source_asset, asset in zip(preview["assets"], assets):
+                    reference = references.get(source_asset["asset_id"])
+                    if reference:
+                        asset["derived_from"] = [] if reference == "__unlinked__" else [prepared_ids.get(reference, reference)]
+                        asset["provenance"]["reference_review"] = "explicitly retained without reference" if reference == "__unlinked__" else "manager selected matching geometry"
                     if derived:
                         asset["derived_from"] = parents
                 st.session_state["review_prepared"] = assets
