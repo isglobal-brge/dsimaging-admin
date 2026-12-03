@@ -11,8 +11,8 @@ an engineering choice for a small managed installation, not an HA benchmark.
 | --- | --- | --- | --- |
 | Versity S3 Gateway 1.11.0, 6 Nov 2026 | Apache-2.0; one Go binary; POSIX data + metadata/versions; original Linux archive 34,047,989 B, executable 73,921,907 B | Native files simplify inspection/backups. Explicit `--versioning-dir`; multipart and range reads; conditional writes. Original binary idle/post-probe RSS about 36 MB; not a workload capacity estimate. | Ten upstream application advisories patched at or below 1.11.0. Original binary has dependency advisories; use the qualified rebuild described below. |
 | SeaweedFS 4.56, 30 Nov 2026 | Apache-2.0; one binary can run master/volume/filer/S3; previous local binary about 161 MiB | Versioning/multipart/ranges; more internal services/ports and volume metadata. Good distributed feature set, higher operations surface for our smallest install. | Feed returned 57 advisories, including open-ended ranges and unset patched versions for S3 Tables/STS. Cannot establish the requested no-open-advisory condition for 4.56 from current upstream metadata. Do not bundle. |
-| Garage 2.6.0, release announced 25 Nov 2026 | AGPL-3.0; one Rust binary; metadata DB, layout and replication configuration | Designed for modest distributed installations; new web admin. Versioning missing; eventual-consistency/conditional-write limits need special coordination for concurrent revision publishers. No fresh footprint measurement here. | Maintainers say security fixes are on v2 and v1 is EOL. Did not establish a complete version-specific advisory inventory or private response times. Retain generic endpoint integration only after conditional-write conformance. |
-| Zenko CloudServer 9.6.3, 2 Dec 2026 | Apache-2.0; Node application, dependency tree and storage/metadata components; not one native binary | Rich S3/versioning/multipart deployment; more runtime parts than our owned single-site default. No fresh footprint measurement here. | GitHub shows no published repository advisories/security policy. Absence of entries is not a clean dependency scan. Not selected for the smallest installation. |
+| Garage 2.6.0, release announced 25 Nov 2026 | AGPL-3.0; one Rust binary; metadata DB, layout and replication configuration | Designed for modest distributed installations; new web admin. Versioning and safe concurrent conditional writes are missing. Read-after-write quorum reads are supported in the default consistency mode. No fresh footprint measurement here. | Maintainers say security fixes are on v2 and v1 is EOL. Did not establish a complete version-specific advisory inventory or private response times. Retain generic endpoint integration only after conditional-write conformance. |
+| Zenko CloudServer 9.6.3, 2 Dec 2026 | Apache-2.0; Node >=24 application, 45 direct runtime dependencies and storage/metadata components; not one native binary | Rich S3/versioning/multipart deployment; more runtime parts than our owned single-site default. No fresh footprint measurement here. | GitHub shows no published repository advisories/security policy. Absence of entries is not a clean dependency scan. Not selected for the smallest installation. |
 
 Primary sources: [Versity release](https://github.com/versity/versitygw/releases/tag/v1.11.0),
 [Versity S3 matrix](https://github.com/versity/versitygw/wiki/S3-API-reference),
@@ -28,6 +28,29 @@ GitHub's CloudServer `/releases/latest` points to a maintenance release
 9.3.13-5 uploaded later on the same day. Inspecting the release list identifies
 9.6.3 as the current highest stable line; do not silently treat the API's latest
 pointer as semantic-version ordering.
+
+## Footprint and consistency qualifications
+
+The selected rebuilt executable is **52,953,248 bytes**; it requires no Go
+runtime installation after preparation. Its first verified build took 269.33 s
+and peaked at 1,117,704,373 bytes of temporary build files. Original-binary RSS
+in the table is a small-host observation, not comparable load benchmarking.
+
+Garage's default asynchronous block buffer budget is 256 MiB; upstream explicitly
+says this is not a total RAM bound. Its recommended resilient cluster has at
+least three nodes and three data copies, plus metadata storage. Its default
+quorum mode provides read-after-write consistency, but it does not support safe
+concurrent conditional writes needed for our current-pointer protocol.
+[Garage memory configuration](https://garagehq.deuxfleurs.fr/documentation/reference-manual/configuration/),
+[cluster deployment](https://garagehq.deuxfleurs.fr/documentation/cookbook/real-world/),
+[conditional-write limitation](https://garagehq.deuxfleurs.fr/documentation/reference-manual/known-issues/).
+
+CloudServer 9.6.3's exact package manifest requires Node >=24 and lists 45 direct
+runtime dependencies. Its start script launches the data/metadata and S3
+services in parallel. This is a larger runtime/dependency footprint than one
+executable; no comparable fresh RSS or installed-size result is claimed.
+The generic README's older Node requirement is stale; use the versioned
+[package manifest](https://github.com/scality/cloudserver/blob/9.6.3/package.json).
 
 ## Exact pin and advisory audit
 
