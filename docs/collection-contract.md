@@ -237,5 +237,5 @@ for real S3 conditional writes, range reads, interrupted multipart resume,
 finalize/repair, erasure/cache propagation and import. It uses a random prefix
 and removes its scratch objects and versions. Set
 `DSIMAGING_S3_INTEGRATION_CONFIG` to the private service JSON; credentials are
-never printed. Successful binary qualification is recorded in the job report,
+never printed. Binary qualification is recorded by the installer,
 not assumed from the mocked tests.

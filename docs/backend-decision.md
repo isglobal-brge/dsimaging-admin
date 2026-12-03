@@ -97,14 +97,14 @@ and institution S3 modes. The first preparation may use up to 1300 MiB of
 temporary build space and ten minutes, with SDK/cache cleanup afterward. No
 Go installation is required from the manager. A future approved release can
 distribute this verified rebuilt artifact directly to reduce first-run cost;
-no binary/image has been published by this job.
+the release must supply and verify the corresponding binary/image.
 
 The upstream lockfiles include `github.com/minio/crc64nvme` for generic checksum
 arithmetic. They do not install the removed provider's server, CLI, admin API or
 notification integration. Keeping the exact lockfiles makes the rebuild auditable.
 
-Final binary dependency-query and reproducibility receipts are in the job
-report. A no-match result is bounded to the checked public databases/date;
+Keep binary dependency-query and reproducibility receipts with the deployment
+inventory. A no-match result is bounded to the checked public databases/date;
 it is never a guarantee that a deployment is vulnerability-free.
 
 | Advisory | Patched version | Public disclosure / fix availability |

@@ -29,16 +29,11 @@ Streamlit receives each browser file before application staging. Reselecting the
 
 The folder backend works only where the compute node can read the same absolute path. dsImaging 0.7.0 reads the pinned collection manifest directly from the resource, with no registry mount or profile option. A prepared S3 profile uses Paws; Arrow is needed only by capabilities that read Parquet or otherwise require it. After deletion, terminate any active compute session that can hold the patient's cached data, and consume the invalidation receipt. The store cannot erase an independent machine's unregistered memory/cache by itself.
 
-## Claude's local visual walk
+## Try the public sample
 
-From the local worktree, use the installed user-space tool:
-
-```bash
-/workspace/dsimaging/venv-store/bin/dsimaging start --home /workspace/dsimaging/wt/store-flex/ui-public-amos --port 8510
-```
-
-Open `http://127.0.0.1:8510`. The retained `public-amos` collection is a real filesystem release of the small AMOS image/mask sample, with a resource plan. For a fresh wizard use a new `--home` path. Create a collection, choose **Try a public sample**, and click **Load public AMOS sample**. The UI verifies the local sample or downloads just the two pinned members (about 15 MB), records DOI `10.5281/zenodo.7262581` and licence `CC BY 4.0`, and stops for local review. Preview, choose **Public source — preserve reviewed bytes**, complete the two local-review checks, prepare, and release. The existing original sample is `/workspace/dsimaging/design/astra/case-studies-open-evidence/samples/amos-0088` if testing a local path instead. The manager sample is one patient and is not sufficient for an analyst aggregate subject to dsBase's usual minimum group size.
-
-`tests/test_collection_resource.py` compares both platform handoffs against the installed exported `dsImaging::imaging_collection_resource()` helper on the same settings, including S3 endpoints, addressing, temporary keys, profiles and IAM roles. Set `R_LIBS_USER` and `DSIMAGING_REQUIRE_R=1` to require this check. `tests/test_flex_ui.py` tests the real wizard → NIfTI scrub → release → resource → deletion flow with Streamlit AppTest, per-series connector provenance, changed-after-review rejection, private state, upload retries/ZIP traversal and table/CSV mapping, download-field parity and mocked Opal registration. `tests/measure_flex_ui.py` measures a new-home workflow and leaves the UI runnable; `--download` also measures a fresh verified AMOS download. Its receipt pins the UI source hash and distinguishes processing time from human review. The clean-install environment measured approximately five seconds including download and all automated UI actions; metadata/pixel review by a human is additional. Live Opal registration, real browser reconnection, large transfers and deployed proxy authentication still require host tests.
-
-The Opal request format follows the official [opalr resource implementation](https://github.com/obiba/opalr/blob/master/R/opal.resource.R) and [authentication implementation](https://github.com/obiba/opalr/blob/master/R/opal.R). The UI uses a personal token, TLS for remote hosts, the session CSRF token, bounded timeouts, and rejects redirects; credentials do not enter logs or returned registration receipts.
+Run `dsimaging start` with a fresh private home. Create a collection, choose
+**Try a public sample**, and load AMOS image/mask case 0088. The manager downloads
+only the two pinned members (about 15 MB), verifies their hashes and records
+DOI `10.5281/zenodo.7262581` and CC BY 4.0. Review pixels and metadata, prepare
+copies and release. This one-patient example teaches collection management;
+DataSHIELD aggregate gates still apply.

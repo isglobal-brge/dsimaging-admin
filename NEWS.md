@@ -1,3 +1,22 @@
+# 0.4.0: migration by role
+
+- **Data manager:** install the single `dsimaging-admin` distribution and run
+  `dsimaging start`. Filesystem is the default; institution and bundled S3 remain
+  choices. Review patient mappings and source rights before immutable release.
+  Use explicit finalize/repair jobs; watching is optional.
+- **DataSHIELD administrator:** use the Resource screen's native pinned URL and
+  reader credentials with dsImaging 0.7.0. Armadillo uses its protected descriptor.
+  New filesystem collections need no registry mount. Regenerate Resource fields
+  when adopting the new reader; do not rewrite existing release bytes.
+- **Storage operator:** preserve configuration, keys, byte inventories, versions
+  and patient mappings in backups. Import selected S3 inventories with verified
+  bytes and retain rollback until the new release is admitted. Coordinate running
+  compute, sessions and backups before completing a deletion receipt.
+- **Integrator:** use the relational collection/revision API with idempotent
+  finalize, explicit input/generation pins and source-to-patient mappings.
+  Compose and Helm recipes are included in this repository alongside Docker,
+  Apptainer and systemd routes; they require host acceptance before production.
+
 # NEWS
 
 ## 0.4.0 — unpublished store-flex branch
@@ -27,7 +46,7 @@
   DICOMweb, XNAT and IDC staging require completeness and per-series review.
 - Store deployment recipes use the same local package/image in native,
   systemd, Compose, Apptainer and Helm modes. No image or package is published
-  by this branch. See the repository merge and reader changes documents.
+  by this branch. See the installation and resource setup documents.
 
 ## Unreleased — store evaluation
 
@@ -47,7 +66,7 @@
 
 ## 0.3.16
 
-- New local stores pin the multi-architecture `dsimaging-store` 0.3.14
+- New local stores pin the multi-architecture controller 0.3.14
   controller image, which enforces the same dataset identifier contract at
   every direct-upload and reconciliation boundary.
 
@@ -60,7 +79,7 @@
 - `dataset resource-plan DATASET_ID` emits read-only Opal or Armadillo handoff
   YAML after validating the stored manifest. It neither registers a Resource
   nor includes storage credentials.
-- New local stores pin the multi-architecture `dsimaging-store` 0.3.13
+- New local stores pin the multi-architecture controller 0.3.13
   controller image by digest.
 
 ## 0.3.14
@@ -68,7 +87,7 @@
 - Publication and controller rescans reject MHD and detached NRRD/MHA
   containers for both images and masks, preventing incomplete sidecar-backed
   samples from being recorded as valid single-file assets.
-- New local stores pin the multi-architecture `dsimaging-store` 0.3.12
+- New local stores pin the multi-architecture controller 0.3.12
   controller image by digest.
 
 ## 0.3.13

@@ -1,8 +1,7 @@
-# Store flexibility implementation
+# Manager operations
 
-Version 0.4.0 consolidates the controller into the manager package, makes
-filesystem collections the default, adds immutable revisions and explicit
-finalization, a managed hash-verified S3 binary, source connectors and a simple
-UI. See README.md and docs/repository-merge.md. Docker/Apptainer/Helm recipes need
-their respective hosts for runtime qualification. Local filesystem and S3
-binary tests are recorded in the store-flex report.
+See the [installation guide](docs/install-modes.md),
+[collection contract](docs/collection-contract.md) and [NEWS](NEWS.md).
+Container, Apptainer and Kubernetes recipes require validation on their target
+hosts. Live archive authentication, platform registration and compute-cache
+delete acknowledgements remain deployment acceptance tasks.

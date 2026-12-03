@@ -7,9 +7,9 @@ or a locally built wheel/image. No fictional remote commit or image is required.
 | --- | --- | --- |
 | User space | `uv tool install .` then `dsimaging start` | Folder by default, institution S3, or managed Versity |
 | pip + systemd | `python -m venv ~/dsimaging-env`; install this checkout with that venv's pip; adapt ExecStart in `deployment/systemd/` to the venv | Folder/S3; optional S3 service and repair timer |
-| Docker Compose | In sibling store checkout, `docker compose up --build -d` | Default folder in named manager volume; `--profile s3` adds bundled S3 |
+| Docker Compose | From this checkout, `docker compose up --build -d` | Default folder in named manager volume; `--profile s3` adds bundled S3 |
 | Apptainer | `apptainer build --fakeroot dsimaging.sif Apptainer.def`; `apptainer run --bind "$PWD/state:/state" dsimaging.sif start --no-browser` | Private bound folder; institution S3, or managed binary |
-| Kubernetes | Build/load image into cluster then `helm upgrade --install imaging ../dsimaging-store/helm/dsimaging` | Private PVC; optional profile Secret for institution S3 |
+| Kubernetes | Build/load image into cluster then `helm upgrade --install imaging helm/dsimaging` | Private PVC; optional profile Secret for institution S3 |
 
 For a managed local S3 without containers: `dsimaging bundled start --root
 ./private-s3`; the tool prepares the security-qualified build on first use,

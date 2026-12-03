@@ -1,0 +1,32 @@
+# Local build from this checkout; use an approved image digest for deployment.
+services:
+  manager:
+    build: .
+    image: dsimaging-admin:local
+    ports: ["127.0.0.1:8501:8501"]
+    volumes: ["manager-state:/state"]
+    init: true
+    restart: unless-stopped
+  s3:
+    profiles: [s3]
+    image: dsimaging-admin:local
+    command: [bundled, run, --root, /state, --host, 0.0.0.0, --port, "9000"]
+    environment:
+      DSIMAGING_ACCESS_KEY: ${DSIMAGING_ACCESS_KEY:-}
+      DSIMAGING_SECRET_KEY: ${DSIMAGING_SECRET_KEY:-}
+    ports: ["127.0.0.1:9000:9000"]
+    volumes: ["s3-state:/state"]
+    init: true
+    restart: unless-stopped
+  watcher:
+    profiles: [watch]
+    image: dsimaging-admin:local
+    command: [serve, --host, 0.0.0.0]
+    env_file:
+      - path: .env
+        required: false
+    init: true
+    restart: unless-stopped
+volumes:
+  manager-state:
+  s3-state:

@@ -1,78 +1,93 @@
-# dsimaging — one tool for the data manager
+# dsImaging manager 0.4.0 — for data managers
 
-Install this package and start its local UI. Create a collection, review images,
-release an immutable version, then copy its DataSHIELD resource settings. The
-default is a private local folder: no containers, S3 or controller required.
+Install `dsimaging-admin`, run `dsimaging start`, and release a reviewed imaging
+collection. Give its resource fields to the DataSHIELD administrator. The default
+store is a private folder; institution S3 and bundled S3 are also available.
 
-This 0.4.0 implementation is a local development branch, **not a published
-release**. From the checked-out source:
+## Install and start
 
-```sh
-uv tool install .
-dsimaging start
-```
+From this source checkout, choose one installation route. Version 0.4.0 is a
+development release; the commands below use the checked-out source.
 
-After an approved release, the first command becomes `uv tool install
-dsimaging-admin==0.4.0` (or `pipx install dsimaging-admin==0.4.0`). Do not run that
-published-package command until the release exists. The UI ships in the same
-package and opens a first-run wizard: local folder / institution S3 / bundled S3.
-The bundled choice builds a pinned Versity S3 Gateway 1.11.0 derivative with
-patched Go dependencies, verifies its reproducible binary hash, and runs it as
-a private local service. This verified build currently supports Linux x86_64;
-its first preparation needs up to 1300 MiB of temporary space and ten minutes.
-The compiler and caches are removed afterward. Closing the UI does not delete
-collections. Stop its managed S3 explicitly in Store settings.
+| Route | Install | Start |
+| --- | --- | --- |
+| uv | `uv tool install .` | `dsimaging start` |
+| pipx | `pipx install .` | `dsimaging start` |
+| pip in a virtual environment | `python -m venv .venv`, then `.venv/bin/pip install .` | `.venv/bin/dsimaging start` |
+| Docker Compose | `docker compose up --build -d` | Open `http://localhost:8501` |
+| HPC / Apptainer | `apptainer build --fakeroot dsimaging.sif Apptainer.def` | `apptainer run --bind "$PWD/state:/state" dsimaging.sif start --no-browser` |
+| Kubernetes / Helm | Build/load your approved image, then use `helm/dsimaging` | Port-forward the private manager service |
 
-The UI uses four screens: Collections, Add images, Resource, Store settings.
-DICOM and NIfTI folders can be selected in the browser or supplied as ZIP files;
-local manager paths also support large imports without a browser memory copy.
-Previews, QC results and patient identities are manager-only. A pseudonymisation
-profile removes selected identifiers before upload, requires pixel/header review,
-and keeps the mapping secret local. It does not certify arbitrary images as
-anonymous. See [UI walkthrough](docs/flex-ui.md) and [ingestion](docs/ingestion-and-connectors.md).
+The UI is included. [Installation details](docs/install-modes.md) cover systemd,
+mounts, networking, credentials and cluster configuration. Container, Apptainer
+and Kubernetes files are deployment recipes requiring validation on your host.
+The bundled S3 build supports Linux x86_64; filesystem and institution S3 do not
+need that build. It can take ten minutes and 1300 MiB of temporary space.
 
-Read [collection contract](docs/collection-contract.md), [installation and privacy](docs/install-modes.md),
-[backend decision](docs/backend-decision.md), and [repository merge](docs/repository-merge.md).
-With dsImaging 0.7.0 or later, the Resource screen and `dsimaging resource`
-produce the pinned `imaging+collection` URL, identity and secret directly.
-Copy the fields, download the private settings, or register with your Opal
-account. Armadillo uses the supplied protected JSON descriptor and resource
-form fields. Filesystem compute nodes read the same absolute data path; no
-registry mount, resource conversion or extra reader option is needed. See
-[DataSHIELD resource setup](docs/reader-changes.md).
+## First collection
 
-## Explicit jobs and advanced operations
+1. In the first-run wizard choose **A local folder**, **My institution's S3**,
+   or **A bundled S3 managed for me**. A filesystem folder must also be readable
+   at the same absolute path on the DataSHIELD compute nodes.
+2. Create a project and collection in **Collections**.
+3. In **Add images**, choose files/folders, a ZIP, a path on the manager machine,
+   or a configured DICOMweb, XNAT or IDC source. **Try a public sample** loads the
+   small AMOS example for learning the manager workflow.
+4. Review privacy, pixels, metadata, source rights and QC. Map source identities
+   to the patient key in the clinical table with **Edit table** or a UTF-8 CSV
+   containing `source,patient_id`. IDs are text, preserving leading zeros.
+5. Prepare reviewed copies, inspect the second preview, then select **Release
+   immutable version**. A new import creates a new revision. History and derived
+   assets remain visible in the collection.
 
-The UI calls the same Python API as the CLI. Reviewed input JSON descriptors
-contain `path`, `patient_id`, `case_id`, `series_id`, `asset_id`, `kind`, `role`,
-`geometry`, `provenance`, and optional `derived_from`. The same idempotency key
-returns the same release; a changed request under that key is rejected.
+![First-run storage choices](docs/images/store-choices.png)
 
-```sh
-dsimaging --home ./private-state finalize collection reviewed-assets.json --idempotency-key import-001
-dsimaging --home ./private-state resource collection --target opal
-dsimaging --home ./private-state repair
-dsimaging --home ./private-state watch --interval 300
-```
+![Released collection and its image/mask relation](docs/images/collections.png)
 
-`CollectionStore.add_derived()` writes patient-level results back into the site;
-analysts continue receiving only gated outputs through dsImaging. Patient deletion
-revokes historical releases, purges affected source/derived bytes and registered
-caches, and records remaining compute-cache coordination. Never describe a
-pending compute purge as complete deletion.
+![Patient mapping with text identifiers](docs/images/patient-mapping.png)
 
-`dsimaging import-s3` migrates any S3 provider into the new immutable layout with
-verified bytes. For existing schema-1 datasets, `dsimaging-admin dataset` retains
-publication, rescan, verification, status, deletion/purge and resource-planning
-commands. Run `dsimaging-admin --help` for advanced profiles/AWS provisioning.
-All endpoints use the generic S3 client; no provider-specific compatibility API
-or notification service is needed. The historical controller now ships in this
-package as optional `dsimaging serve`, using `/webhook/s3` or SQS. Events only
-accelerate indexing. New immutable collection revisions require explicit
-finalization; legacy direct-to-S3 pipelines retain their reconciler.
+These screenshots illustrate the manager view; patient details are not part of
+the analyst interface. The AMOS sample is public, licensed CC BY 4.0, with
+[dataset DOI](https://doi.org/10.5281/zenodo.7262581). Its single patient does not
+meet ordinary DataSHIELD aggregate gates. Privacy preparation removes selected
+identifiers but still requires review of burned-in pixels, faces and modality
+metadata. It is not a blanket anonymisation certificate.
 
-Keep manager credentials in protected local configuration, use separate scoped
-read credentials in Opal/Armadillo resources, and restrict storage access to
-compute nodes. Do not send resource keys or image paths to analysts. For network
-UI access, put authentication and TLS in front of the manager and allow only
-trusted managers. The loopback UI is not a public multi-tenant web service.
+## Hand the Resource to the DataSHIELD administrator
+
+In **Resource**, choose the released collection and platform. Share the generated
+settings through your institution's private administration channel.
+
+| Opal field | What to hand over |
+| --- | --- |
+| Project and Name | The destination project and Resource name |
+| URL | Generated `imaging+collection` URL, pinned to revision and manifest hash |
+| Identity | Empty for filesystem; dedicated S3 reader identity when required |
+| Secret | Empty for filesystem; reader secret/token or prepared SDK profile |
+
+For Armadillo, hand over the protected JSON collection descriptor plus the
+project, name, raw-object URL and `dsimaging-collection:1` format. Its outer
+identity/secret fields are empty. The descriptor contains the storage credentials
+and must be downloadable only by administrators and the internal Resource service.
+
+The administrator chooses a prepared dsImaging 0.7.0 Rock/Armadillo profile and
+registers the Resource. Analysts receive its logical name and permission to use
+it. Release a new revision and update the Resource deliberately to change the
+cohort. There is no per-study registration or registry mount. See
+[resource setup](docs/reader-changes.md).
+
+## Routine operations
+
+Use **Store settings** for health and credential changes. Patient deletion revokes
+historical releases and purges affected source/derived bytes and registered
+caches. Its receipt keeps running-compute and backup cleanup pending until those
+systems acknowledge it. Do not treat revocation alone as complete erasure.
+
+For automation, the same package supplies `dsimaging finalize`, `resource`,
+`repair`, optional periodic `watch` and optional webhook/SQS `serve`. Normal
+publication is an explicit, retryable job and needs no always-on watcher.
+The advanced `dsimaging-admin` CLI is included. Read the
+[UI walkthrough](docs/flex-ui.md), [ingestion guide](docs/ingestion-and-connectors.md),
+[collection contract](docs/collection-contract.md) and [NEWS](NEWS.md).
+Keep the UI private; remote access requires authenticated TLS. Keep manager write
+credentials separate from compute reader credentials.
